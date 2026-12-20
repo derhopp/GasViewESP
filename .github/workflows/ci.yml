@@ -1,0 +1,34 @@
+name: CI
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  protocol:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test C++ decoder
+        run: |
+          c++ -std=c++11 -Wall -Wextra -Werror -pedantic -I components tests/test_protocol.cpp -o /tmp/gasview-test
+          /tmp/gasview-test
+  esphome:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [esp32, esp32-c3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ESPHome baseline
+        run: pip install esphome==2026.1.0
+      - name: Validate YAML
+        run: esphome config tests/${{ matrix.board }}.yaml
+      - name: Build firmware
+        run: esphome compile tests/${{ matrix.board }}.yaml

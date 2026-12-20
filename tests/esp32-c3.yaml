@@ -1,0 +1,23 @@
+esphome:
+  name: gasview-c3-test
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+logger:
+external_components:
+  - source:
+      type: local
+      path: ../components
+    components: [gasview]
+esp32_ble_tracker:
+ble_client:
+  - mac_address: "02:00:00:00:00:01"
+    id: scale
+sensor:
+  - platform: gasview
+    ble_client_id: scale
+    tare_weight: 9.3
+    gas_capacity: 8.0
+    gross_weight:
+      name: Gross weight
