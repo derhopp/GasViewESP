@@ -1,0 +1,61 @@
+name: Publish v0.1.0 (one-time)
+on:
+  push:
+    branches: ['release/v0.1.0']
+    paths: ['.github/workflows/publish-v0.1.0.yml']
+permissions:
+  contents: write
+concurrency: publish-v0.1.0
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish explicitly requested pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view v0.1.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v0.1.0 already exists; leaving it unchanged."
+            exit 0
+          fi
+          cat > /tmp/release-notes.md <<'NOTES'
+          ## Initial experimental release
+
+          GasViewESP is an independent ESPHome external component for IGT iGasView Bluetooth LE gas cylinder scales.
+
+          ### Features
+          - Local BLE monitoring without the vendor app or cloud.
+          - Gross weight, net gas weight and fill level.
+          - Optional estimated battery, raw status, failed request counter and BLE connection readiness.
+          - Configurable tare, nominal capacity and polling interval (default five minutes).
+          - Checksum validation, bounded retry, automatic BLE reconnection and invalidation of unavailable measurements.
+
+          ### Installation
+          Use the pinned release ref in your ESPHome configuration:
+
+          ```yaml
+          external_components:
+            - source:
+                type: git
+                url: https://github.com/derhopp/GasViewESP
+                ref: v0.1.0
+              components: [gasview]
+          ```
+
+          See the README for the full sensor configuration.
+
+          ### Validation
+          - C++ protocol tests passed using eleven captured measurement frames and negative test cases.
+          - ESPHome 2026.1.0 configuration validation and firmware builds passed for ESP32 and ESP32-C3 (ESP-IDF).
+          - Independent macOS BLE prototype: 5/5 successful requests at one-minute intervals.
+
+          ### Known limitations
+          - Physical ESP32 operation and long-term battery consumption have not yet been verified.
+          - Battery decoding and exact weight-field width remain provisional; raw status is unknown.
+          - Other scale variants and simultaneous vendor-app connections are untested.
+          - This is a convenience monitor, not a safety device.
+
+          Tested source: 31afad132f85711a77bae93ec768cd201dbeb3d3.
+          NOTES
+          gh release create v0.1.0 --repo "$GITHUB_REPOSITORY" --target "31afad132f85711a77bae93ec768cd201dbeb3d3" --title "GasViewESP v0.1.0" --prerelease --notes-file /tmp/release-notes.md
