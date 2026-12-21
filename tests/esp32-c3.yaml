@@ -17,9 +17,18 @@ ble_client:
 sensor:
   - platform: gasview
     ble_client_id: scale
-    configuration_source: experimental_device_readback
-    configuration_readback_available:
-      name: Configuration readback available
+    configuration_source: esp
+    cylinder_tare_weight:
+      name: Cylinder tare weight
+      initial_value: 9.1
+    regulator_weight:
+      name: Regulator weight
+      initial_value: 200
+    gas_capacity_setting:
+      name: Gas capacity setting
+      initial_value: 8.0
+    configuration_saved:
+      name: Configuration saved
     total_tare_weight:
       name: Total tare
     nominal_capacity:

@@ -35,7 +35,7 @@ The example decodes to 13.624 kg. The checksum is the low eight bits of the sum,
 
 Five independent requests at roughly 60-second intervals over one BLE connection succeeded, with response latencies of 83–141 ms after writing the query. ASCII AT+PWRM0 followed by CR/LF appeared (three times) around 15.2 seconds after each wake. This is consistent with a sleep transition, not proof of the internal power state. In a separate five-second test, one of five queries failed around the status notification. Therefore the minimum regular interval is 30 seconds; default is five minutes (not yet hardware-tested). Short bounded retries are used only on failure.
 
-The battery interpretation, exact weight field width, unknown status, other scale variants, battery life, and actual ESP32 behavior remain unverified. This is a convenience monitor, not a safety device.
+The battery interpretation, exact weight field width, unknown status, other scale variants, and long-term battery life remain unverified. An ESP32 hardware test subsequently returned valid gross weight and battery measurements. This is a convenience monitor, not a safety device.
 
 ## Configuration writes (December 21 binary capture)
 
@@ -64,8 +64,10 @@ The 1 g differences may be rounding; the final tare was actually 9310 g, not 930
 
 The app used two ATT Write Requests for configuration on connection and six Write Commands for changes. It sent settings again on reconnect; this is evidence of app-to-device configuration, not device persistence. A successful ATT write response acknowledges the characteristic write, not necessarily application-level storage.
 
-### Device-master investigation
+### Device-master investigation and outcome
 
-An FFE1 ATT READ is a safe, non-mutating probe, but earlier reads returned the last written command. A valid AA 10 01 readback could still be an echo, not authoritative persistent configuration. The optional experimental ESP mode therefore accepts only a structurally valid candidate, publishes unknown on failure, never falls back to local values, and never writes configuration. It does not claim verified synchronization.
+An FFE1 ATT READ is non-mutating, but earlier reads returned the last written command. A subsequent hardware test confirmed that three independent macOS BLE connections each returned AA 00 03 03, not a configuration frame. The ESP32 also reported no valid configuration readback, while the measurement path returned 13.647 kg, battery candidate 86, raw status 50 and zero failed measurement requests.
 
-To qualify a real device-master implementation, demonstrate that the scale returns the current configuration after app changes, app disconnect, independent reconnect, intervening measurement commands and (if appropriate) power cycling. Record any new application query/response and verify persistence before enabling HA writes. Unknown commands must not be sent speculatively.
+This rules out standard FFE1 readback as a reliable configuration source for the tested device. It does not prove that no undocumented application-level query exists. The ESP32 is now the source of truth for GasViewESP settings. The failed runtime readback experiment is removed; the configuration decoder and probe are retained for offline research only. No configuration writes are sent to the scale, and vendor app settings are independent.
+
+A future synchronization feature would require a separately verified application query, response, persistence and write acknowledgement. Unknown commands must not be sent speculatively.

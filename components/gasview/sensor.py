@@ -1,13 +1,16 @@
-"""GasViewESP sensor platform."""
+"""GasViewESP sensor platform with persistent ESP-owned cylinder settings."""
+import math
+
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.components import binary_sensor, ble_client, sensor
-from esphome.const import CONF_ID, CONF_UPDATE_INTERVAL
+from esphome.components import binary_sensor, ble_client, number, sensor
+from esphome.const import CONF_ID, CONF_INITIAL_VALUE, CONF_UPDATE_INTERVAL
 
 DEPENDENCIES = ["ble_client"]
-AUTO_LOAD = ["binary_sensor"]
+AUTO_LOAD = ["binary_sensor", "number"]
 gasview_ns = cg.esphome_ns.namespace("gasview")
 GasView = gasview_ns.class_("GasView", cg.PollingComponent, ble_client.BLEClientNode)
+GasViewNumber = gasview_ns.class_("GasViewNumber", number.Number)
 
 CONF_TARE_WEIGHT = "tare_weight"
 CONF_GAS_CAPACITY = "gas_capacity"
@@ -22,7 +25,10 @@ CONF_CONFIGURATION_SOURCE = "configuration_source"
 CONF_TOTAL_TARE_WEIGHT = "total_tare_weight"
 CONF_FULL_WEIGHT = "full_weight"
 CONF_NOMINAL_CAPACITY = "nominal_capacity"
-CONF_CONFIGURATION_READBACK_AVAILABLE = "configuration_readback_available"
+CONF_CYLINDER_TARE_WEIGHT = "cylinder_tare_weight"
+CONF_REGULATOR_WEIGHT = "regulator_weight"
+CONF_GAS_CAPACITY_SETTING = "gas_capacity_setting"
+CONF_CONFIGURATION_SAVED = "configuration_saved"
 
 WEIGHT_SCHEMA = sensor.sensor_schema(
     unit_of_measurement="kg",
@@ -31,32 +37,57 @@ WEIGHT_SCHEMA = sensor.sensor_schema(
     state_class="measurement",
 )
 
-def validate_interval(config):
+def finite_range(minimum, maximum):
+    def validate(value):
+        value = cv.float_range(min=minimum, max=maximum)(value)
+        if not math.isfinite(value):
+            raise cv.Invalid("Weight must be finite")
+        return value
+    return validate
+
+def setting_schema(unit, minimum, maximum):
+    return number.number_schema(
+        GasViewNumber, unit_of_measurement=unit, device_class="weight",
+        entity_category="config",
+    ).extend({
+        cv.Required(CONF_INITIAL_VALUE): finite_range(minimum, maximum),
+    })
+
+def validate_source(value):
+    value = cv.string(value).lower()
+    if value == "experimental_device_readback":
+        raise cv.Invalid("Device readback was unsuccessful on hardware. Use configuration_source: esp and the three initial_value settings, or local with fixed tare_weight and gas_capacity.")
+    return cv.one_of("esp", "local")(value)
+
+def validate_config(config):
     if config[CONF_UPDATE_INTERVAL].total_milliseconds < 30000:
         raise cv.Invalid("GasView requires an update_interval of at least 30s")
-    local = config[CONF_CONFIGURATION_SOURCE] == "local"
-    has_tare = CONF_TARE_WEIGHT in config
-    has_capacity = CONF_GAS_CAPACITY in config
-    if local and not (has_tare and has_capacity):
-        raise cv.Invalid("Local mode requires tare_weight and gas_capacity")
-    if not local and (has_tare or has_capacity):
-        raise cv.Invalid("Device readback mode forbids local tare_weight and gas_capacity")
-    if local and CONF_CONFIGURATION_READBACK_AVAILABLE in config:
-        raise cv.Invalid("configuration_readback_available requires experimental_device_readback")
+    keys = (CONF_CYLINDER_TARE_WEIGHT, CONF_REGULATOR_WEIGHT, CONF_GAS_CAPACITY_SETTING)
+    if config[CONF_CONFIGURATION_SOURCE] == "local":
+        if CONF_TARE_WEIGHT not in config or CONF_GAS_CAPACITY not in config:
+            raise cv.Invalid("Local mode requires tare_weight and gas_capacity")
+        if any(key in config for key in (*keys, CONF_CONFIGURATION_SAVED)):
+            raise cv.Invalid("Number settings and configuration_saved require configuration_source: esp")
+    else:
+        if not all(key in config for key in keys):
+            raise cv.Invalid("ESP mode requires cylinder_tare_weight, regulator_weight and gas_capacity_setting")
+        if CONF_TARE_WEIGHT in config or CONF_GAS_CAPACITY in config:
+            raise cv.Invalid("ESP mode uses the three Number initial_value settings, not local tare_weight/gas_capacity")
     return config
 
 CONFIG_SCHEMA = cv.All(
     cv.Schema({
         cv.GenerateID(): cv.declare_id(GasView),
-        cv.Optional(CONF_CONFIGURATION_SOURCE, default="local"): cv.one_of(
-            "local", "experimental_device_readback", lower=True
-        ),
-        cv.Optional(CONF_TARE_WEIGHT): cv.float_range(min=0, max=1000),
-        cv.Optional(CONF_GAS_CAPACITY): cv.float_range(min=0.001, max=1000),
+        cv.Optional(CONF_CONFIGURATION_SOURCE, default="local"): validate_source,
+        cv.Optional(CONF_TARE_WEIGHT): finite_range(0, 1000),
+        cv.Optional(CONF_GAS_CAPACITY): finite_range(0.001, 1000),
+        cv.Optional(CONF_CYLINDER_TARE_WEIGHT): setting_schema("kg", 0, 1000),
+        cv.Optional(CONF_REGULATOR_WEIGHT): setting_schema("g", 0, 10000),
+        cv.Optional(CONF_GAS_CAPACITY_SETTING): setting_schema("kg", 0.001, 1000),
         cv.Optional(CONF_TOTAL_TARE_WEIGHT): WEIGHT_SCHEMA,
         cv.Optional(CONF_FULL_WEIGHT): WEIGHT_SCHEMA,
         cv.Optional(CONF_NOMINAL_CAPACITY): WEIGHT_SCHEMA,
-        cv.Optional(CONF_CONFIGURATION_READBACK_AVAILABLE): binary_sensor.binary_sensor_schema(
+        cv.Optional(CONF_CONFIGURATION_SAVED): binary_sensor.binary_sensor_schema(
             entity_category="diagnostic",
         ),
         cv.Required(CONF_GROSS_WEIGHT): WEIGHT_SCHEMA,
@@ -80,16 +111,29 @@ CONFIG_SCHEMA = cv.All(
             device_class="connectivity", entity_category="diagnostic",
         ),
     }).extend(cv.polling_component_schema("5min")).extend(ble_client.BLE_CLIENT_SCHEMA),
-    validate_interval,
+    validate_config,
 )
 
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     await ble_client.register_ble_node(var, config)
-    device_readback = config[CONF_CONFIGURATION_SOURCE] == "experimental_device_readback"
-    cg.add(var.set_device_readback(device_readback))
-    if not device_readback:
+    if config[CONF_CONFIGURATION_SOURCE] == "esp":
+        cg.add(var.set_initial_configuration(
+            math.floor(config[CONF_CYLINDER_TARE_WEIGHT][CONF_INITIAL_VALUE] * 1000 + 0.5),
+            math.floor(config[CONF_REGULATOR_WEIGHT][CONF_INITIAL_VALUE] + 0.5),
+            math.floor(config[CONF_GAS_CAPACITY_SETTING][CONF_INITIAL_VALUE] * 1000 + 0.5),
+        ))
+        for field, key, setter, minimum, maximum, step in (
+            (0, CONF_CYLINDER_TARE_WEIGHT, var.set_cylinder_number, 0, 1000, 0.001),
+            (1, CONF_REGULATOR_WEIGHT, var.set_regulator_number, 0, 10000, 1),
+            (2, CONF_GAS_CAPACITY_SETTING, var.set_capacity_number, 0.001, 1000, 0.001),
+        ):
+            entity = await number.new_number(config[key], min_value=minimum, max_value=maximum, step=step)
+            cg.add(entity.set_parent(var))
+            cg.add(entity.set_field(field))
+            cg.add(setter(entity))
+    else:
         cg.add(var.set_tare_weight(config[CONF_TARE_WEIGHT]))
         cg.add(var.set_gas_capacity(config[CONF_GAS_CAPACITY]))
     for key, setter in (
@@ -109,6 +153,6 @@ async def to_code(config):
     if CONF_CONNECTED in config:
         sens = await binary_sensor.new_binary_sensor(config[CONF_CONNECTED])
         cg.add(var.set_connected_sensor(sens))
-    if CONF_CONFIGURATION_READBACK_AVAILABLE in config:
-        sens = await binary_sensor.new_binary_sensor(config[CONF_CONFIGURATION_READBACK_AVAILABLE])
-        cg.add(var.set_configuration_readback_sensor(sens))
+    if CONF_CONFIGURATION_SAVED in config:
+        sens = await binary_sensor.new_binary_sensor(config[CONF_CONFIGURATION_SAVED])
+        cg.add(var.set_configuration_saved_sensor(sens))

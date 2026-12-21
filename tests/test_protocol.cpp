@@ -1,4 +1,6 @@
 #include "gasview/protocol.h"
+#include "gasview/configuration.h"
+#include <limits>
 #include <cassert>
 #include <cmath>
 #include <iostream>
@@ -133,5 +135,36 @@ int main() {
     assert(value.gross_grams == fixture.grams);
     assert(value.raw_status == 50 && value.battery_raw == 85);
   }
+  // ESP master: seed, update, conversion, invalid settings and preference key.
+  EspConfiguration settings{EspConfiguration::VERSION, 9100, 200, 8000};
+  assert(settings.valid() && settings.tare_grams() == 9300 && settings.full_grams() == 17300);
+  assert(apply_setting(settings, Setting::CYLINDER_TARE, 9.2f));
+  assert(settings.tare_grams() == 9400 && settings.full_grams() == 17400);
+  assert(apply_setting(settings, Setting::REGULATOR, 0));
+  assert(settings.tare_grams() == 9200);
+  assert(apply_setting(settings, Setting::CAPACITY, 8.1f));
+  assert(settings.capacity_grams == 8100 && settings.full_grams() == 17300);
+  const EspConfiguration unchanged = settings;
+  assert(!apply_setting(settings, Setting::CAPACITY, 0));
+  assert(!apply_setting(settings, Setting::REGULATOR, -1));
+  assert(!apply_setting(settings, Setting::CYLINDER_TARE, 1001));
+  assert(!apply_setting(settings, Setting::CAPACITY, std::numeric_limits<float>::quiet_NaN()));
+  assert(!apply_setting(settings, Setting::REGULATOR, std::numeric_limits<float>::infinity()));
+  assert(settings == unchanged);
+  assert(!EspConfiguration({0, 9100, 200, 8000}).valid());
+  assert(!EspConfiguration({1, 9100, 200, 0}).valid());
+  assert(!EspConfiguration({1, 9100, 10001, 8000}).valid());
+  assert(configuration_preference_key(0x020000000001ULL) ==
+         configuration_preference_key(0x020000000001ULL));
+  assert(configuration_preference_key(0x020000000001ULL) !=
+         configuration_preference_key(0x020000000002ULL));
+  // Regression: the first successful ESP32 observation, then a local change.
+  settings = EspConfiguration{EspConfiguration::VERSION, 9100, 200, 8000};
+  float measured_gas = gas_remaining(13.647f, settings.tare_grams() / 1000.0f);
+  assert(std::fabs(measured_gas - 4.347f) < 0.001f);
+  assert(std::fabs(fill_percent(measured_gas, settings.capacity_grams / 1000.0f) - 54.3375f) < 0.01f);
+  assert(apply_setting(settings, Setting::REGULATOR, 300));
+  measured_gas = gas_remaining(13.647f, settings.tare_grams() / 1000.0f);
+  assert(std::fabs(measured_gas - 4.247f) < 0.001f);
   std::cout << "All GasView protocol tests passed\n";
 }
