@@ -1,41 +1,66 @@
 # GasViewESP
 
-ESPHome external component for IGT iGasView Bluetooth LE gas cylinder scales, providing local gas level monitoring in Home Assistant without the vendor app or cloud.
+**Your gas cylinder. Your data. Fully local.**
 
-**Development status:** experimental. The BLE measurement protocol has been tested with macOS/Python Bleak and a physical ESP32. The ESP32 returned valid gross weight and battery data while operating as a Bluetooth proxy. Long-term reliability, configuration persistence on hardware and other scale models are still to be tested.
+ESPHome external component for IGT iGasView Bluetooth LE gas cylinder scales. Monitor remaining gas in Home Assistant and configure your cylinder directly from your ESP32 — no vendor app or cloud required for normal operation.
+
+[![CI](https://github.com/derhopp/GasViewESP/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/derhopp/GasViewESP/actions/workflows/ci.yml)
+[![Releases](https://img.shields.io/github/v/release/derhopp/GasViewESP?include_prereleases)](https://github.com/derhopp/GasViewESP/releases)
+[![ESPHome](https://img.shields.io/badge/ESPHome-2026.1.0%20CI-03a9f4)](https://esphome.io/)
+[![License](https://img.shields.io/github/license/derhopp/GasViewESP)](LICENSE)
+
+> [!NOTE]
+> **v0.2.0 is experimental.** BLE measurement has been demonstrated on a real iGasView scale with both macOS and an ESP32. Configuration persistence across reboot/OTA, long-term reliability and other scale variants still need hardware validation.
+
+[Quick start](#quick-start) · [Configuration](docs/configuration.md) · [Troubleshooting](docs/troubleshooting.md) · [BLE protocol](docs/protocol.md) · [Changelog](CHANGELOG.md)
 
 ## Features
 
-- Native ESPHome BLE client; no custom Home Assistant integration required.
-- Gross weight (kg), calculated gas remaining (kg) and fill level (%).
-- ESP32 as the single source of truth for cylinder settings, with persistent, editable Home Assistant Number entities.
-- Separate cylinder tare, regulator weight and nominal gas capacity.
-- Instant recalculation using the latest valid gross weight after a setting changes.
-- Optional estimated battery, raw status, failed request counter, BLE subscription status and configuration save status.
-- Checksum-validated notifications, timed wake-up, bounded retry and automatic BLE reconnection through ESPHome.
-- No vendor account, cloud service or Android device required.
+| Monitor | Configure | Diagnose |
+| --- | --- | --- |
+| Gross cylinder weight | Cylinder tare (kg) | BLE connection |
+| Remaining gas (kg) | Regulator weight (g) | Failed requests |
+| Fill level (%) | Nominal gas capacity (kg) | Configuration saved |
+| Estimated battery (%) | Automatic 100 kg full-weight limit | Raw status |
 
-## Hardware
+- **Local by design:** ESPHome BLE client and native Home Assistant integration.
+- **Persistent settings:** the ESP32 owns cylinder settings, with editable Number entities and immediate recalculation.
+- **Robust measurements:** checksum validation, bounded retries, reconnect handling and unknown states when data is unavailable.
 
-Use a BLE-capable ESP32 with ESPHome, within radio range of the scale. ESP32-S2 and ESP8266 are not supported. The original ESP32 and ESP32-C3 are CI build targets. Keep ordinary non-explosion-protected electronics outside potentially explosive areas. Use the scale according to its manufacturer instructions.
+## How it works
 
-## Installation
+```mermaid
+flowchart LR
+    S["iGasView scale"] -->|"BLE: gross weight, battery, status"| E["ESP32 / GasViewESP"]
+    E <-->|"Local settings"| P[("ESP32 flash")]
+    E -->|"Sensor values"| H["Home Assistant"]
+    H -->|"Number settings"| E
+```
 
-The example uses the current development code on main (not a release tag). Add it to an existing ESPHome node with Wi-Fi and the native API configured, adjusting the board and framework to match your device. Replace the example MAC address and initial values. Close the vendor app while testing; simultaneous connections are unverified.
+The scale provides measurements. The ESP32 is the single source of truth for cylinder configuration. Changes in Home Assistant update the ESP32, **not** the vendor app or scale.
+
+## Requirements
+
+- IGT iGasView BLE gas cylinder scale (one hardware variant tested).
+- BLE-capable ESP32 running ESPHome, within radio range of the scale. ESP32 and ESP32-C3 are CI build targets using ESP-IDF and ESPHome 2026.1.0.
+- Wi-Fi and ESPHome native API for Home Assistant. ESP8266 and ESP32-S2 are not supported.
+
+## Quick start
+
+Add the following to your existing ESPHome node. Merge existing top-level lists instead of declaring duplicate YAML keys. Replace the example MAC address and cylinder settings with your own.
 
 ```yaml
 external_components:
   - source:
       type: git
       url: https://github.com/derhopp/GasViewESP
-      ref: main
+      ref: v0.2.0
     components: [gasview]
-    refresh: 1h
 
 esp32_ble_tracker:
 
 ble_client:
-  - mac_address: "02:00:00:00:00:01"  # Replace with the scale's public MAC
+  - mac_address: "02:00:00:00:00:01"  # Replace with your scale MAC
     id: gas_scale
 
 sensor:
@@ -43,6 +68,8 @@ sensor:
     ble_client_id: gas_scale
     configuration_source: esp
     update_interval: 5min
+
+    # Editable, persistent settings
     cylinder_tare_weight:
       name: "Cylinder Tare Weight"
       initial_value: 9.10
@@ -52,6 +79,8 @@ sensor:
     gas_capacity_setting:
       name: "Gas Capacity Setting"
       initial_value: 8.00
+
+    # Measurements
     gross_weight:
       name: "Gas Cylinder Gross Weight"
     gas_weight:
@@ -60,12 +89,16 @@ sensor:
       name: "Gas Fill Level"
     battery_level:
       name: "Gas Scale Estimated Battery"
+
+    # Calculated settings
     total_tare_weight:
       name: "Total Tare Weight"
     full_weight:
       name: "Full Cylinder Weight"
     nominal_capacity:
       name: "Gas Capacity"
+
+    # Diagnostics
     configuration_saved:
       name: "Configuration Saved"
     raw_status:
@@ -76,100 +109,37 @@ sensor:
       name: "Gas Scale Connected"
 ```
 
-The optional RSSI sensor can be configured separately using ESPHome's built-in BLE client RSSI sensor. Append this entry to the existing sensor list:
+1. Close the vendor app while testing.
+2. Build and install the firmware using ESPHome.
+3. Add the node to Home Assistant through the native ESPHome integration.
+4. Adjust the three Number entities for your cylinder. The initial YAML values are used only when no valid stored settings exist.
 
-```yaml
-  - platform: ble_client
-    type: rssi
-    ble_client_id: gas_scale
-    name: "Gas Scale RSSI"
-```
+Use `ref: main` for development builds rather than the pinned release. See [configuration reference](docs/configuration.md) for all options, limits, legacy YAML and migration instructions.
 
-## Configuration
+## Smart weight limits
 
-| Option | Required | Description |
-| --- | --- | --- |
-| ble_client_id | Yes | ESPHome BLE client targeting the scale |
-| configuration_source | No | esp (recommended persistent settings) or local (legacy fixed YAML, default for compatibility) |
-| cylinder_tare_weight | ESP mode | Number entity; initial_value in kg, range 0–100 kg, step 0.001 kg |
-| regulator_weight | ESP mode | Number entity; initial_value in g, range 0–2000 g, step 1 g |
-| gas_capacity_setting | ESP mode | Number entity; initial_value in kg, range 0.001–100 kg, step 0.001 kg |
-| tare_weight | Local only | Required in legacy mode; combined tare in kg, 0–100 kg |
-| gas_capacity | Local only | Required in legacy mode; nominal gas mass in kg, 0.001–100 kg |
-| total_tare_weight | No | Read-only cylinder plus regulator mass in kg |
-| full_weight | No | Read-only total tare plus nominal capacity in kg |
-| nominal_capacity | No | Read-only nominal gas mass in kg |
-| configuration_saved | No | ESP mode only; true if the current settings have been saved and flash sync succeeded |
-| update_interval | No | Default 5min; minimum 30s |
-| gross_weight | Yes | Gross weight sensor in kg |
-| gas_weight | No | Net gas weight, floored at zero |
-| fill_level | No | Net weight divided by nominal capacity, clamped to 0–100% |
-| battery_level | No | Estimated raw battery percentage; values >100 are invalid |
-| raw_status | No | Uninterpreted byte at offset 7 |
-| failed_requests | No | Failed measurement attempts since ESP restart |
-| connected | No | Binary sensor indicating GATT notification subscription readiness |
+| Setting | Range | Step |
+| --- | ---: | ---: |
+| Cylinder tare | 0–100 kg | 1 g |
+| Regulator | 0–2,000 g | 1 g |
+| Gas capacity | 0.001–100 kg | 1 g |
 
-### ESP32 as single source of truth
+The sum of all three settings cannot exceed **100 kg**. If an individually valid edit would exceed that limit, only the edited value is reduced; the other two remain unchanged.
 
-The three Number entities are editable in Home Assistant and the ESPHome web interface (if enabled). Their initial values are used only when there is no valid saved configuration. One versioned preference record holds all three weights in whole grams and is keyed by the configured scale MAC address. A valid saved record overrides YAML defaults on restart and should survive normal OTA updates. Renaming entities does not change the key; changing the MAC or erasing ESP preferences selects a fresh configuration.
+**Example:** 9.1 kg tare + 200 g regulator leaves a maximum gas capacity of 90.7 kg. Entering 100 kg capacity automatically results in 90.7 kg.
 
-### Full cylinder weight limit
+## Documentation
 
-The configured full cylinder weight (cylinder tare + regulator weight + nominal gas capacity) must not exceed 100 kg. Cylinder tare and capacity inputs have a maximum of 100 kg; the regulator input has a maximum of 2000 g. Capacity retains a minimum of 0.001 kg.
+| Guide | Contents |
+| --- | --- |
+| [Configuration reference](docs/configuration.md) | YAML options, formulas, persistence, limits and migration |
+| [Troubleshooting](docs/troubleshooting.md) | Missing values, BLE conflicts, settings and battery |
+| [BLE protocol](docs/protocol.md) | Captured packets, byte offsets, checksum and unknown fields |
+| [Development and testing](docs/development.md) | Reproducible builds, tests and hardware acceptance checklist |
+| [Changelog](CHANGELOG.md) | Version history and release changes |
 
-When a valid individual Number input would exceed the combined limit, only the edited field is reduced to the remaining weight budget. The other two values stay unchanged. The accepted (possibly reduced) value is published back to Home Assistant and the ESPHome web interface, and only the accepted configuration is persisted. All calculations for the limit use whole grams. For example, with 9.1 kg cylinder tare and 200 g regulator weight, entering 100 kg capacity results in 90.7 kg capacity.
+## Safety and license
 
-The YAML configuration must also obey the combined limit, in both ESP and legacy local modes. Invalid initial values are rejected during configuration validation because there is no last-edited field. Existing saved settings that violate the new limits are treated as invalid on boot and replaced by valid YAML initial values, with a warning in the logs. Valid saved settings are retained. The limit applies to configured full weight, not the raw measured gross-weight sensor.
-
-A changed setting is applied locally, saved using ESPHome preferences and flushed immediately; unchanged settings do not cause repeated flash writes. If saving fails, the new value remains active in RAM, the optional configuration_saved sensor is false and the component retries on a subsequent poll. An abrupt power loss during a failed save can lose the latest change. Persistence still requires a real reboot/OTA test.
-
-Total tare = cylinder tare + regulator weight. Full weight = total tare + nominal capacity. Gas remaining = gross weight minus total tare, floored at zero. Fill level = gas remaining / nominal capacity, clamped to 0–100%. Editing a setting immediately recalculates net gas and fill from the latest valid gross measurement, without Bluetooth traffic. When measurements are unavailable, derived values remain unknown; settings remain available and editable offline.
-
-### Migration from experimental device readback
-
-The readback experiment did not work: three independent macOS connections returned AA 00 03 03, the last measurement query, and the ESP32 showed configuration readback unavailable. No authoritative device configuration query is known. The scale is therefore a measurement source only; the ESP32 owns cylinder settings.
-
-Replace configuration_source: experimental_device_readback with configuration_source: esp and add the three Number blocks shown above. Remove configuration_readback_available. Keep existing measurement sensor names/IDs to retain Home Assistant history where possible. Do not mix the legacy tare_weight/gas_capacity keys with ESP mode. The configuration_readback_available entity is no longer provided. An explicit configuration_source: local with fixed tare_weight and gas_capacity (or old YAML without a source) still works for backward compatibility.
-
-No configuration is read from or written to the scale in either operating mode. Vendor app settings are independent and are not synchronized. A sync-to-scale button is intentionally deferred because write persistence and acknowledgement remain unverified.
-
-## Measurement behavior
-
-The component keeps the BLE link open and requests a fresh measurement after subscribing and periodically thereafter. Each request sends AT+OPEN without response, waits 500 ms, then writes AA 00 03 03 with response. A valid measurement notification must arrive within two seconds; on failure one retry follows after two seconds. If both attempts fail, measurement sensors publish NaN (unknown); disconnects also invalidate measurements. The next regular poll tries again; ESPHome's BLE client handles reconnects. The BLE connection status is not a guarantee of valid measurement data.
-
-## Home Assistant
-
-Add the ESPHome node through the native ESPHome integration. Configured sensors and Number entities appear automatically. Configure your own low-fill notifications, history and dashboards. The output is not suitable for leak detection or any safety-critical control.
-
-## Protocol and development
-
-See [docs/protocol.md](docs/protocol.md) for wire format, observed timings and remaining uncertainties. The historical [read-only probe](tools/probe_configuration.py) is retained for protocol research.
-
-### Tests
-
-Run the standalone C++ decoder and settings tests from the repository root:
-
-```sh
-c++ -std=c++11 -Wall -Wextra -Werror -pedantic -I components tests/test_protocol.cpp -o /tmp/gasview-test
-/tmp/gasview-test
-```
-
-Run ESPHome config validation and firmware builds (toolchain dependencies may download on first run):
-
-```sh
-python3 -m venv .venv
-source .venv/bin/activate
-pip install esphome==2026.1.0
-esphome config tests/esp32.yaml
-esphome compile tests/esp32.yaml
-esphome config tests/esp32-c3.yaml
-esphome compile tests/esp32-c3.yaml
-```
-
-CI builds the legacy local configuration on ESP32 and the ESP-master configuration with Number entities on ESP32-C3. Tests exercise captured frames, settings validation, weight calculations and preference-key stability; they do not prove physical flash persistence or BLE runtime.
-
-Hardware checklist: change settings online and offline; verify immediate recalculation with a valid gross measurement; restart and verify restored settings; test OTA, disconnect/reconnect, multi-hour polling and battery consumption. Report failures with ESPHome version, board, logs and sanitized frames.
-
-## License and disclaimer
+This project is a convenience monitor, not a leak detector or safety-critical control system. Keep ordinary non-explosion-protected electronics outside potentially explosive areas and follow the scale manufacturer's instructions. Do not treat the configured 100 kg limit as a certified hardware load rating.
 
 See [LICENSE](LICENSE). Independent community project; not affiliated with or endorsed by IGT, iGasView or ESPHome. All trademarks belong to their respective owners.

@@ -1,8 +1,13 @@
-# iGasView BLE protocol (experimental)
+# iGasView BLE protocol
+
+[Back to README](../README.md) · [Development and testing](development.md)
+
+> [!IMPORTANT]
+> Reverse-engineered, unofficial protocol notes. Configuration writes are documented for research only; GasViewESP v0.2.0 never sends them.
 
 Based on the owner's BLE captures and macOS Bleak tests on a single IGT iGasView scale using the DA14531 Bluetooth chip. No vendor protocol specification was available. No device addresses, personal logs or credentials are included here.
 
-## Transport
+## 1. Transport
 
 Connect to the scale with its public MAC address, discover service FFE0 and characteristic FFE1, and subscribe to notifications (CCCD 2902). The ATT handles observed in one device are not assumed by the component.
 
@@ -15,7 +20,7 @@ Connect to the scale with its public MAC address, discover service FFE0 and char
 
 A READ on FFE1 returned the last written command, not the measurement. The longer configuration command in the vendor trace was not needed for the independent readout. Do not send unknown configuration commands.
 
-## Measurement
+## 2. Measurement frame
 
 Example: AA 06 83 38 35 00 00 32 56 7E.
 
@@ -29,15 +34,29 @@ Example: AA 06 83 38 35 00 00 32 56 7E.
 | 8 | 1 | Battery candidate; previous captures 0x56 = 86, all 18 December 21 frames 0x55 = 85, consistent with app report |
 | 9 | 1 | SUM8 of bytes 1 through 8 |
 
-The example decodes to 13.624 kg. The checksum is the low eight bits of the sum, excluding the start byte and checksum. Only complete ten-byte frames with the expected header and checksum are accepted.
+The example decodes to 13.624 kg.
 
-## Timing
+```text
+AA 06 83 | 38 35 00 00 | 32     | 56      | 7E
+Header   | gross grams | status | battery | SUM8
+```
+ The checksum is the low eight bits of the sum, excluding the start byte and checksum. Only complete ten-byte frames with the expected header and checksum are accepted.
+
+### Checksum
+
+```text
+checksum = sum(frame[1:-1]) & 0xFF
+```
+
+This applies to the observed measurement requests, replies and configuration writes.
+
+## 3. Timing and reliability
 
 Five independent requests at roughly 60-second intervals over one BLE connection succeeded, with response latencies of 83–141 ms after writing the query. ASCII AT+PWRM0 followed by CR/LF appeared (three times) around 15.2 seconds after each wake. This is consistent with a sleep transition, not proof of the internal power state. In a separate five-second test, one of five queries failed around the status notification. Therefore the minimum regular interval is 30 seconds; default is five minutes (not yet hardware-tested). Short bounded retries are used only on failure.
 
 The battery interpretation, exact weight field width, unknown status, other scale variants, and long-term battery life remain unverified. An ESP32 hardware test subsequently returned valid gross weight and battery measurements. This is a convenience monitor, not a safety device.
 
-## Configuration writes (December 21 binary capture)
+## 4. Configuration writes (December 21 binary capture)
 
 Eight host-to-scale writes, five distinct frames, all valid SUM8. No matching configuration read or device-originated configuration response was observed.
 
@@ -64,10 +83,22 @@ The 1 g differences may be rounding; the final tare was actually 9310 g, not 930
 
 The app used two ATT Write Requests for configuration on connection and six Write Commands for changes. It sent settings again on reconnect; this is evidence of app-to-device configuration, not device persistence. A successful ATT write response acknowledges the characteristic write, not necessarily application-level storage.
 
-### Device-master investigation and outcome
+## 5. Device-master investigation and outcome
 
 An FFE1 ATT READ is non-mutating, but earlier reads returned the last written command. A subsequent hardware test confirmed that three independent macOS BLE connections each returned AA 00 03 03, not a configuration frame. The ESP32 also reported no valid configuration readback, while the measurement path returned 13.647 kg, battery candidate 86, raw status 50 and zero failed measurement requests.
 
 This rules out standard FFE1 readback as a reliable configuration source for the tested device. It does not prove that no undocumented application-level query exists. The ESP32 is now the source of truth for GasViewESP settings. The failed runtime readback experiment is removed; the configuration decoder and probe are retained for offline research only. No configuration writes are sent to the scale, and vendor app settings are independent.
 
 A future synchronization feature would require a separately verified application query, response, persistence and write acknowledgement. Unknown commands must not be sent speculatively.
+
+## 6. Open questions
+
+| Field / behavior | Status |
+| --- | --- |
+| Weight field width | Upper two bytes zero in all observed measurements |
+| Battery interpretation | Strong candidate: values 85 and 86 observed |
+| Raw status 0x32 | Unknown |
+| Configuration byte 0x11 | Unknown |
+| Authoritative scale configuration query | Not identified |
+| Scale-side configuration persistence | Not demonstrated |
+| Long-term battery consumption | Not measured |
