@@ -19,8 +19,49 @@ All options below are nested under `sensor: - platform: gasview`. Use the [quick
 | --- | --- | --- |
 | `ble_client_id` | Yes | ESPHome BLE client ID targeting the scale |
 | `configuration_source` | No | `esp` or `local` (default for compatibility) |
-| `update_interval` | No | Default 5min; minimum 30s |
+| `update_interval` | No | Default 5min; minimum 30s. Seeds the editable cycle time if enabled |
+| `cycle_time` | No | Persistent Number entity, seconds (30–86,400) |
+| `refresh` | No | Button entity to request a new BLE measurement |
 | `gross_weight` | Yes | Gross measured weight sensor, kg |
+
+### Measurement interval and refresh
+
+Both options are available with either `configuration_source` mode. Add these blocks to the existing GasView sensor configuration:
+
+```yaml
+    update_interval: 5min
+    cycle_time:
+      name: "Gas Scale Cycle Time"
+      mode: box
+      id: gas_cycle_time
+    refresh:
+      name: "Gas Scale Refresh"
+      id: gas_refresh
+```
+
+- **Cycle time** is a standard ESPHome Number entity (seconds, minimum **30**, maximum 86,400 = 24h, step 1). It can be changed through the Home Assistant UI or API, ESPHome automations, or an enabled ESPHome web server. The first boot uses `update_interval`; valid stored values override it thereafter. With the Number enabled, YAML must specify whole seconds within this range. Without the Number, the fixed YAML interval continues to apply.
+- Changing the interval recalculates the next automatic deadline immediately from the last wake. It never interrupts an active cycle. Finite control inputs outside the range are clamped in firmware as well as being constrained by the frontend.
+- **Refresh** is a standard Button entity. It starts a fresh measurement immediately if connected, idle and at least 30 seconds have elapsed since the last wake. During the cooldown, one refresh is deferred until the earliest allowed time. Repeated presses coalesce; if a measurement/retry is already running, it serves the request. While disconnected, a request waits for the existing BLE client's reconnect.
+- A manual measurement restarts the automatic interval. Reconnects and scheduled/manual requests share the same cooldown. The existing bounded short retry on failure remains the exception; the next regular/manual cycle waits at least 30 seconds from the last retry wake. A real device reboot resets the volatile cooldown.
+- The 30-second minimum is based on the observed iGasView sleep/status transition and an intermittent failure during five-second polling; it is a conservative limit, not a manufacturer specification. A longer interval is preferable for battery life.
+
+For example, Home Assistant actions (adjust the entity IDs to those actually created):
+
+```yaml
+action: number.set_value
+target:
+  entity_id: number.gas_scale_cycle_time
+data:
+  value: 60
+```
+
+```yaml
+action: button.press
+target:
+  entity_id: button.gas_scale_refresh
+```
+
+The scheduler is owned by GasView to coordinate manual and automatic deadlines; the generic ESPHome `component.suspend`/`component.resume` polling actions are not supported for this component. Use the exposed cycle-time entity to adjust polling. The generic `component.update` action requests a gated refresh.
 
 ### ESP-owned settings
 
@@ -45,7 +86,7 @@ All three Number blocks are required in ESP mode. Each takes standard Number opt
 | `raw_status` | Sensor | Uninterpreted byte at offset 7 |
 | `failed_requests` | Sensor | Failed measurement attempts since ESP restart |
 | `connected` | Binary sensor | GATT notification subscription readiness |
-| `configuration_saved` | Binary sensor | ESP mode only; current configuration saved and flash sync succeeded |
+| `configuration_saved` | Binary sensor | ESP mode only; cylinder settings and enabled cycle-time setting saved and flash sync succeeded |
 
 Optional RSSI can use ESPHome's standard BLE client sensor. Append to the existing sensor list:
 
@@ -77,7 +118,7 @@ The 1 g minimum capacity avoids division by zero. The limit applies to the **con
 
 ## Persistence and availability
 
-The three settings share a versioned ESPHome preference record keyed by the configured scale MAC address.
+The three cylinder settings share a versioned ESPHome preference record keyed by the configured scale MAC address. Cycle time uses a separate MAC-keyed record so earlier cylinder settings are retained on update and can still be restored by older firmware.
 
 - First boot or no valid record: use YAML initial values.
 - Later boot: valid stored settings override YAML.
@@ -86,7 +127,7 @@ The three settings share a versioned ESPHome preference record keyed by the conf
 - MAC change or erased preferences: selects a fresh configuration.
 - Old stored values outside the new limits: log a warning and replace with valid YAML initial values.
 
-On a changed setting, the component saves and flushes preferences immediately. Unchanged settings do not trigger repeated writes. On save failure, the active RAM values remain in use, `configuration_saved` is false and saving is retried on a subsequent poll. Abrupt power loss may lose unsaved changes.
+On a changed setting, the component saves and flushes preferences immediately. Unchanged settings do not trigger repeated writes. On save failure, the active RAM values remain in use, `configuration_saved` is false and saving is retried every 30 seconds, even while disconnected. Abrupt power loss may lose unsaved changes.
 
 Changing settings recalculates net gas/fill immediately from the last valid gross measurement, without extra BLE traffic. During disconnect or failed measurement cycles, derived measurement values are unknown, but settings remain editable offline.
 

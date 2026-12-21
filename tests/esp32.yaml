@@ -17,6 +17,11 @@ ble_client:
 sensor:
   - platform: gasview
     ble_client_id: scale
+    cycle_time:
+      name: Gas Scale Cycle Time
+      mode: box
+    refresh:
+      name: Gas Scale Refresh
     tare_weight: 9.3
     gas_capacity: 8.0
     update_interval: 60s

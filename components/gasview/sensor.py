@@ -3,14 +3,16 @@ import math
 
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.components import binary_sensor, ble_client, number, sensor
+from esphome.components import binary_sensor, ble_client, button, number, sensor
 from esphome.const import CONF_ID, CONF_INITIAL_VALUE, CONF_UPDATE_INTERVAL
 
 DEPENDENCIES = ["ble_client"]
-AUTO_LOAD = ["binary_sensor", "number"]
+AUTO_LOAD = ["binary_sensor", "button", "number"]
 gasview_ns = cg.esphome_ns.namespace("gasview")
 GasView = gasview_ns.class_("GasView", cg.PollingComponent, ble_client.BLEClientNode)
 GasViewNumber = gasview_ns.class_("GasViewNumber", number.Number)
+GasViewCycleNumber = gasview_ns.class_("GasViewCycleNumber", number.Number)
+GasViewRefreshButton = gasview_ns.class_("GasViewRefreshButton", button.Button)
 
 CONF_TARE_WEIGHT = "tare_weight"
 CONF_GAS_CAPACITY = "gas_capacity"
@@ -29,6 +31,10 @@ CONF_CYLINDER_TARE_WEIGHT = "cylinder_tare_weight"
 CONF_REGULATOR_WEIGHT = "regulator_weight"
 CONF_GAS_CAPACITY_SETTING = "gas_capacity_setting"
 CONF_CONFIGURATION_SAVED = "configuration_saved"
+CONF_CYCLE_TIME = "cycle_time"
+CONF_REFRESH = "refresh"
+MIN_CYCLE_SECONDS = 30
+MAX_CYCLE_SECONDS = 86400
 
 WEIGHT_SCHEMA = sensor.sensor_schema(
     unit_of_measurement="kg",
@@ -70,8 +76,13 @@ def initial_configuration_grams(config):
     )
 
 def validate_config(config):
-    if config[CONF_UPDATE_INTERVAL].total_milliseconds < 30000:
+    interval_ms = config[CONF_UPDATE_INTERVAL].total_milliseconds
+    if interval_ms < MIN_CYCLE_SECONDS * 1000:
         raise cv.Invalid("GasView requires an update_interval of at least 30s")
+    if CONF_CYCLE_TIME in config and (
+        interval_ms > MAX_CYCLE_SECONDS * 1000 or interval_ms % 1000 != 0
+    ):
+        raise cv.Invalid("Editable cycle_time requires update_interval between 30s and 24h in whole seconds")
     keys = (CONF_CYLINDER_TARE_WEIGHT, CONF_REGULATOR_WEIGHT, CONF_GAS_CAPACITY_SETTING)
     if config[CONF_CONFIGURATION_SOURCE] == "local":
         if CONF_TARE_WEIGHT not in config or CONF_GAS_CAPACITY not in config:
@@ -101,6 +112,13 @@ CONFIG_SCHEMA = cv.All(
         cv.Optional(CONF_TOTAL_TARE_WEIGHT): WEIGHT_SCHEMA,
         cv.Optional(CONF_FULL_WEIGHT): WEIGHT_SCHEMA,
         cv.Optional(CONF_NOMINAL_CAPACITY): WEIGHT_SCHEMA,
+        cv.Optional(CONF_CYCLE_TIME): number.number_schema(
+            GasViewCycleNumber, unit_of_measurement="s", entity_category="config",
+            icon="mdi:timer-outline",
+        ),
+        cv.Optional(CONF_REFRESH): button.button_schema(
+            GasViewRefreshButton, icon="mdi:refresh",
+        ),
         cv.Optional(CONF_CONFIGURATION_SAVED): binary_sensor.binary_sensor_schema(
             entity_category="diagnostic",
         ),
@@ -146,6 +164,17 @@ async def to_code(config):
     else:
         cg.add(var.set_tare_weight(config[CONF_TARE_WEIGHT]))
         cg.add(var.set_gas_capacity(config[CONF_GAS_CAPACITY]))
+    if CONF_CYCLE_TIME in config:
+        entity = await number.new_number(
+            config[CONF_CYCLE_TIME], min_value=MIN_CYCLE_SECONDS,
+            max_value=MAX_CYCLE_SECONDS, step=1,
+        )
+        cg.add(entity.set_parent(var))
+        cg.add(var.set_cycle_number(entity))
+    if CONF_REFRESH in config:
+        entity = await button.new_button(config[CONF_REFRESH])
+        cg.add(entity.set_parent(var))
+        cg.add(var.set_refresh_button(entity))
     for key, setter in (
         (CONF_GROSS_WEIGHT, var.set_gross_weight_sensor),
         (CONF_TOTAL_TARE_WEIGHT, var.set_total_tare_weight_sensor),

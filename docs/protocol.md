@@ -52,7 +52,7 @@ This applies to the observed measurement requests, replies and configuration wri
 
 ## 3. Timing and reliability
 
-Five independent requests at roughly 60-second intervals over one BLE connection succeeded, with response latencies of 83–141 ms after writing the query. ASCII AT+PWRM0 followed by CR/LF appeared (three times) around 15.2 seconds after each wake. This is consistent with a sleep transition, not proof of the internal power state. In a separate five-second test, one of five queries failed around the status notification. Therefore the minimum regular interval is 30 seconds; default is five minutes (not yet hardware-tested). Short bounded retries are used only on failure.
+Five independent requests at roughly 60-second intervals over one BLE connection succeeded, with response latencies of 83–141 ms after writing the query. ASCII AT+PWRM0 followed by CR/LF appeared (three times) around 15.2 seconds after each wake. This is consistent with a sleep transition, not proof of the internal power state. In a separate five-second test, one of five queries failed around the status notification. Therefore the minimum regular interval is 30 seconds; default is five minutes (not yet hardware-tested). Short bounded retries are used only on failure. The firmware now also applies the 30-second cooldown to manual refresh and reconnect cycles, measured from the last wake, to avoid starting a second regular cycle during the observed power-state transition.
 
 The battery interpretation, exact weight field width, unknown status, other scale variants, and long-term battery life remain unverified. An ESP32 hardware test subsequently returned valid gross weight and battery measurements. This is a convenience monitor, not a safety device.
 

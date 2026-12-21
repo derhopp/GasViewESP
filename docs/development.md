@@ -21,7 +21,7 @@ c++ -std=c++11 -Wall -Wextra -Werror -pedantic -I components tests/test_protocol
 /tmp/gasview-test
 ```
 
-The tests cover captured measurement/configuration frames, invalid checksums and lengths, settings validation, whole-gram conversions, individual and combined weight limits, clamping of each edited field, fill calculations and stable preference keys.
+The tests cover 30-second cooldown timing, manual requests, interval changes, rollover and setting normalization as well as captured measurement/configuration frames, invalid checksums and lengths, settings validation, whole-gram conversions, individual and combined weight limits, clamping of each edited field, fill calculations and stable preference keys.
 
 Firmware configuration validation and compilation:
 
@@ -37,9 +37,9 @@ esphome compile tests/esp32-c3.yaml
 
 | CI target | Framework | Coverage |
 | --- | --- | --- |
-| Host C++ | C++11 | Protocol and settings logic |
-| ESP32 | ESP-IDF | Legacy fixed YAML |
-| ESP32-C3 | ESP-IDF | Persistent ESP settings with Number entities |
+| Host C++ | C++11 | Protocol, settings and cycle timing logic |
+| ESP32 | ESP-IDF | Legacy fixed cylinder settings, editable interval and refresh |
+| ESP32-C3 | ESP-IDF | Persistent ESP settings, interval Number and refresh Button |
 
 The pinned ESPHome baseline makes builds reproducible; other versions are not yet qualified. See [GitHub Actions](https://github.com/derhopp/GasViewESP/actions/workflows/ci.yml).
 
@@ -54,6 +54,8 @@ Still to verify on physical hardware:
 - [ ] Confirm settings survive restart and normal OTA.
 - [ ] Confirm settings remain editable while BLE is offline.
 - [ ] Verify disconnect/reconnect and stale-state behavior.
+- [ ] Change cycle time via GUI/API and verify persistence, deadline adjustment and the 30-second lower limit.
+- [ ] Press refresh both outside and inside the cooldown; repeat during an active request and while disconnected. Verify one new cycle only when eligible.
 - [ ] Run a multi-hour/24-hour polling test and evaluate battery consumption.
 - [ ] Confirm battery decoding, weight-field width and other scale variants.
 
