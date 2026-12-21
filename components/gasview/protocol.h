@@ -34,6 +34,55 @@ inline bool decode_measurement(const uint8_t *data, size_t size, Measurement &ou
   return true;
 }
 
+struct Configuration {
+  uint32_t tare_grams;
+  uint32_t full_grams;
+
+  uint32_t capacity_grams() const { return full_grams - tare_grams; }
+};
+
+inline uint32_t read_le32(const uint8_t *data) {
+  return static_cast<uint32_t>(data[0]) |
+         (static_cast<uint32_t>(data[1]) << 8) |
+         (static_cast<uint32_t>(data[2]) << 16) |
+         (static_cast<uint32_t>(data[3]) << 24);
+}
+
+// Recognizes the observed host-to-scale configuration frame. A valid frame
+// is not proof that the scale persisted or returned its current settings.
+inline bool decode_configuration(const uint8_t *data, size_t size, Configuration &out) {
+  if (data == nullptr || size != 20 || data[0] != 0xAA || data[1] != 0x10 ||
+      data[2] != 0x01 || sum8(data + 1, 18) != data[19])
+    return false;
+  const uint32_t tare = read_le32(data + 11);
+  const uint32_t full = read_le32(data + 15);
+  if (tare > 1000000u || full <= tare || full - tare > 1000000u)
+    return false;
+  out = Configuration{tare, full};
+  return true;
+}
+
+// The device-readback mode never substitutes local values for missing data.
+class ConfigurationReadback {
+ public:
+  bool accept(const uint8_t *data, size_t size) {
+    available_ = decode_configuration(data, size, value_);
+    if (!available_)
+      value_ = Configuration{};
+    return available_;
+  }
+  void clear() {
+    available_ = false;
+    value_ = Configuration{};
+  }
+  bool available() const { return available_; }
+  const Configuration &value() const { return value_; }
+
+ private:
+  bool available_{false};
+  Configuration value_{};
+};
+
 inline float gas_remaining(float gross, float tare) {
   return gross > tare ? gross - tare : 0.0f;
 }

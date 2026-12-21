@@ -26,7 +26,7 @@ Example: AA 06 83 38 35 00 00 32 56 7E.
 | 2 | 1 | Response command 83 |
 | 3 | 4 | Little-endian gross grams (provisional width; upper two bytes always zero in captures) |
 | 7 | 1 | Unknown status; observed 0x32 |
-| 8 | 1 | Battery candidate; observed 0x56 = 86, vendor app reported 85% at another time |
+| 8 | 1 | Battery candidate; previous captures 0x56 = 86, all 18 December 21 frames 0x55 = 85, consistent with app report |
 | 9 | 1 | SUM8 of bytes 1 through 8 |
 
 The example decodes to 13.624 kg. The checksum is the low eight bits of the sum, excluding the start byte and checksum. Only complete ten-byte frames with the expected header and checksum are accepted.
@@ -36,3 +36,36 @@ The example decodes to 13.624 kg. The checksum is the low eight bits of the sum,
 Five independent requests at roughly 60-second intervals over one BLE connection succeeded, with response latencies of 83–141 ms after writing the query. ASCII AT+PWRM0 followed by CR/LF appeared (three times) around 15.2 seconds after each wake. This is consistent with a sleep transition, not proof of the internal power state. In a separate five-second test, one of five queries failed around the status notification. Therefore the minimum regular interval is 30 seconds; default is five minutes (not yet hardware-tested). Short bounded retries are used only on failure.
 
 The battery interpretation, exact weight field width, unknown status, other scale variants, battery life, and actual ESP32 behavior remain unverified. This is a convenience monitor, not a safety device.
+
+## Configuration writes (December 21 binary capture)
+
+Eight host-to-scale writes, five distinct frames, all valid SUM8. No matching configuration read or device-originated configuration response was observed.
+
+| Offset | Size | Meaning |
+| --- | --- | --- |
+| 0 | 1 | AA start byte |
+| 1 | 1 | 10 (16 payload bytes) |
+| 2 | 1 | 01 configuration write |
+| 3–9 | 7 | Unknown, all zero in capture |
+| 10 | 1 | Unknown, 11 in capture |
+| 11–14 | 4 | Combined tare, little-endian grams |
+| 15–18 | 4 | Full gross weight, little-endian grams |
+| 19 | 1 | SUM8 of bytes 1–18 |
+
+| Captured frame | Tare (g) | Full (g) | Difference (g) |
+| --- | ---: | ---: | ---: |
+| `AA 10 01 00 00 00 00 00 00 00 11 53 24 00 00 94 43 00 00 70` | 9299 | 17300 | 8001 |
+| `AA 10 01 00 00 00 00 00 00 00 11 53 24 00 00 F8 43 00 00 D4` | 9299 | 17400 | 8101 |
+| `AA 10 01 00 00 00 00 00 00 00 11 B7 24 00 00 F8 43 00 00 38` | 9399 | 17400 | 8001 |
+| `AA 10 01 00 00 00 00 00 00 00 11 8C 23 00 00 CC 42 00 00 DF` | 9100 | 17100 | 8000 |
+| `AA 10 01 00 00 00 00 00 00 00 11 5E 24 00 00 9E 43 00 00 85` | 9310 | 17310 | 8000 |
+
+The 1 g differences may be rounding; the final tare was actually 9310 g, not 9300 g. Cylinder tare and regulator mass cannot be recovered individually from their sum. The 18 measurement replies were 13580–13620 g, all valid checksums, consistent with gross weight independent of configured tare/capacity. Battery candidate was 85 in every reply; status byte remained 50.
+
+The app used two ATT Write Requests for configuration on connection and six Write Commands for changes. It sent settings again on reconnect; this is evidence of app-to-device configuration, not device persistence. A successful ATT write response acknowledges the characteristic write, not necessarily application-level storage.
+
+### Device-master investigation
+
+An FFE1 ATT READ is a safe, non-mutating probe, but earlier reads returned the last written command. A valid AA 10 01 readback could still be an echo, not authoritative persistent configuration. The optional experimental ESP mode therefore accepts only a structurally valid candidate, publishes unknown on failure, never falls back to local values, and never writes configuration. It does not claim verified synchronization.
+
+To qualify a real device-master implementation, demonstrate that the scale returns the current configuration after app changes, app disconnect, independent reconnect, intervening measurement commands and (if appropriate) power cycling. Record any new application query/response and verify persistence before enabling HA writes. Unknown commands must not be sent speculatively.

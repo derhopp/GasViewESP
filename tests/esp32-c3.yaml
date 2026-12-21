@@ -17,7 +17,18 @@ ble_client:
 sensor:
   - platform: gasview
     ble_client_id: scale
-    tare_weight: 9.3
-    gas_capacity: 8.0
+    configuration_source: experimental_device_readback
+    configuration_readback_available:
+      name: Configuration readback available
+    total_tare_weight:
+      name: Total tare
+    nominal_capacity:
+      name: Nominal capacity
+    full_weight:
+      name: Full weight
     gross_weight:
       name: Gross weight
+    gas_weight:
+      name: Gas remaining
+    fill_level:
+      name: Fill level

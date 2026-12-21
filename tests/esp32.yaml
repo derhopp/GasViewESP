@@ -20,6 +20,12 @@ sensor:
     tare_weight: 9.3
     gas_capacity: 8.0
     update_interval: 60s
+    total_tare_weight:
+      name: Total tare
+    nominal_capacity:
+      name: Nominal capacity
+    full_weight:
+      name: Full weight
     gross_weight:
       name: Gross weight
     gas_weight:
