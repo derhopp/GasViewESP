@@ -22,10 +22,11 @@ ESPHome external component for IGT iGasView Bluetooth LE gas cylinder scales. Mo
 | Remaining gas (kg) | Regulator weight (g) | Failed requests |
 | Fill level (%) | Nominal gas capacity (kg) | Configuration saved |
 | Estimated battery (%) | Automatic 100 kg full-weight limit | Raw status |
+| Immediate refresh button | Persistent cycle time (30s–24h) | |
 
 - **Local by design:** ESPHome BLE client and native Home Assistant integration.
 - **Persistent settings:** the ESP32 owns cylinder settings, with editable Number entities and immediate recalculation.
-- **Robust measurements:** checksum validation, bounded retries, reconnect handling and unknown states when data is unavailable.
+- **Robust measurements:** checksum validation, bounded retries, reconnect handling and unknown states when data is unavailable. Change the polling interval or request a fresh measurement through the GUI/API without overlapping BLE requests.
 
 ## How it works
 
@@ -67,7 +68,12 @@ sensor:
   - platform: gasview
     ble_client_id: gas_scale
     configuration_source: esp
-    update_interval: 5min
+    update_interval: 5min  # Initial cycle time if no saved value exists
+    cycle_time:
+      name: "Gas Scale Cycle Time"
+      mode: box
+    refresh:
+      name: "Gas Scale Refresh"
 
     # Editable, persistent settings
     cylinder_tare_weight:
@@ -112,7 +118,7 @@ sensor:
 1. Close the vendor app while testing.
 2. Build and install the firmware using ESPHome.
 3. Add the node to Home Assistant through the native ESPHome integration.
-4. Adjust the three Number entities for your cylinder. The initial YAML values are used only when no valid stored settings exist.
+4. Adjust the three cylinder Number entities and the cycle-time Number as needed. The initial YAML values are used only when no valid stored settings exist. Press **Gas Scale Refresh** to request a measurement; the 30-second cooldown and in-flight request guard still apply.
 
 Use `ref: main` for development builds rather than the pinned release. See [configuration reference](docs/configuration.md) for all options, limits, legacy YAML and migration instructions.
 

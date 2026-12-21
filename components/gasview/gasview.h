@@ -5,8 +5,10 @@
 #include "esphome/components/ble_client/ble_client.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/number/number.h"
+#include "esphome/components/button/button.h"
 #include "esphome/components/sensor/sensor.h"
 #include "configuration.h"
+#include "cycle.h"
 #include "protocol.h"
 
 #ifdef USE_ESP32
@@ -31,6 +33,10 @@ class GasView : public PollingComponent, public ble_client::BLEClientNode {
   void set_capacity_number(number::Number *n) { capacity_number_ = n; }
   void set_configuration_saved_sensor(binary_sensor::BinarySensor *s) { saved_sensor_ = s; }
   void control_setting(Setting field, float value);
+  void set_cycle_number(number::Number *n) { cycle_number_ = n; }
+  void set_refresh_button(button::Button *b) { refresh_button_ = b; }
+  void control_cycle_time(float seconds);
+  void request_refresh();
 
   void set_total_tare_weight_sensor(sensor::Sensor *s) { total_tare_sensor_ = s; }
   void set_full_weight_sensor(sensor::Sensor *s) { full_weight_sensor_ = s; }
@@ -48,6 +54,11 @@ class GasView : public PollingComponent, public ble_client::BLEClientNode {
  protected:
   enum class Phase : uint8_t { IDLE, WAKING, WAITING, RETRY };
   void restore_configuration_();
+  void restore_cycle_time_();
+  void persist_cycle_time_();
+  void publish_save_status_();
+  void schedule_cycle_();
+  void run_cycle_();
   void persist_configuration_();
   void publish_configuration_();
   void publish_derived_();
@@ -64,6 +75,12 @@ class GasView : public PollingComponent, public ble_client::BLEClientNode {
   bool save_pending_{false};
   EspConfiguration config_{};
   ESPPreferenceObject preference_;
+  ESPPreferenceObject cycle_preference_;
+  CycleSchedule cycle_schedule_;
+  uint32_t cycle_seconds_{0};
+  bool cycle_save_pending_{false};
+  number::Number *cycle_number_{nullptr};
+  button::Button *refresh_button_{nullptr};
   number::Number *cylinder_number_{nullptr};
   number::Number *regulator_number_{nullptr};
   number::Number *capacity_number_{nullptr};
@@ -104,6 +121,30 @@ class GasViewNumber : public number::Number {
   }
   GasView *parent_{nullptr};
   Setting field_{Setting::CYLINDER_TARE};
+};
+
+class GasViewCycleNumber : public number::Number {
+ public:
+  void set_parent(GasView *parent) { parent_ = parent; }
+
+ protected:
+  void control(float value) override {
+    if (parent_ != nullptr)
+      parent_->control_cycle_time(value);
+  }
+  GasView *parent_{nullptr};
+};
+
+class GasViewRefreshButton : public button::Button {
+ public:
+  void set_parent(GasView *parent) { parent_ = parent; }
+
+ protected:
+  void press_action() override {
+    if (parent_ != nullptr)
+      parent_->request_refresh();
+  }
+  GasView *parent_{nullptr};
 };
 
 }  // namespace gasview

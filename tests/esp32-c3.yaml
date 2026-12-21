@@ -17,6 +17,11 @@ ble_client:
 sensor:
   - platform: gasview
     ble_client_id: scale
+    cycle_time:
+      name: Gas Scale Cycle Time
+      mode: box
+    refresh:
+      name: Gas Scale Refresh
     configuration_source: esp
     cylinder_tare_weight:
       name: Cylinder tare weight

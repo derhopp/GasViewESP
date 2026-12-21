@@ -1,5 +1,6 @@
 #include "gasview.h"
 #include "esphome/core/log.h"
+#include "esphome/core/hal.h"
 
 #include <limits>
 
@@ -16,14 +17,25 @@ static constexpr uint8_t MAX_ATTEMPTS = 2;
 
 void GasView::setup() {
   this->disable_loop();
+  // Use one re-armable deadline for regular, reconnect and manual cycles.
+  // PollingComponent starts its own poller before calling setup().
+  this->stop_poller();
   if (connected_ != nullptr)
     connected_->publish_state(false);
   if (failed_ != nullptr)
     failed_->publish_state(0);
   if (esp_master_)
     this->restore_configuration_();
+  if (cycle_number_ != nullptr)
+    this->restore_cycle_time_();
   settings_ready_ = true;
   this->publish_configuration_();
+  this->publish_save_status_();
+  // Keep failed flash saves retryable even when the BLE link is offline.
+  this->set_interval("save", MIN_CYCLE_MS, [this]() {
+    this->persist_configuration_();
+    this->persist_cycle_time_();
+  });
 }
 
 void GasView::dump_config() {
@@ -36,6 +48,8 @@ void GasView::dump_config() {
   LOG_SENSOR("  ", "Total tare weight", total_tare_sensor_);
   LOG_SENSOR("  ", "Full weight", full_weight_sensor_);
   LOG_SENSOR("  ", "Nominal capacity", capacity_sensor_);
+  LOG_NUMBER("  ", "Cycle time", cycle_number_);
+  LOG_BUTTON("  ", "Refresh", refresh_button_);
   LOG_UPDATE_INTERVAL(this);
   LOG_SENSOR("  ", "Gross weight", gross_);
   LOG_SENSOR("  ", "Gas weight", gas_);
@@ -45,14 +59,85 @@ void GasView::dump_config() {
   LOG_SENSOR("  ", "Failed requests", failed_);
 }
 
-void GasView::update() {
-  // A failed preference save can be retried even while BLE is offline.
-  if (save_pending_)
-    this->persist_configuration_();
+void GasView::update() { this->request_refresh(); }
+
+void GasView::request_refresh() {
+  // The in-flight measurement already satisfies a manual request. Do not
+  // queue extra BLE traffic if a wake, response or retry is in progress.
+  if (phase_ != Phase::IDLE)
+    return;
+  cycle_schedule_.request_refresh();
+  this->schedule_cycle_();
+}
+
+void GasView::schedule_cycle_() {
+  this->cancel_timeout("cycle");
   if (!ready_ || phase_ != Phase::IDLE)
     return;
+  const uint32_t delay = cycle_schedule_.delay_ms(millis(), this->get_update_interval());
+  if (delay != UINT32_MAX)
+    this->set_timeout("cycle", delay, [this]() { this->run_cycle_(); });
+}
+
+void GasView::run_cycle_() {
+  if (!ready_ || phase_ != Phase::IDLE)
+    return;
+  // Recheck the deadline when the timeout fires, even if a setting or
+  // connection changed after it was scheduled.
+  if (cycle_schedule_.delay_ms(millis(), this->get_update_interval()) != 0) {
+    this->schedule_cycle_();
+    return;
+  }
   attempt_ = 0;
   this->start_attempt_();
+}
+
+void GasView::restore_cycle_time_() {
+  cycle_preference_ = global_preferences->make_preference<uint32_t>(
+      cycle_preference_key(this->parent()->get_address()), true);
+  cycle_seconds_ = this->get_update_interval() / 1000u;
+  uint32_t restored = 0;
+  if (cycle_preference_.load(&restored) && valid_cycle_seconds(restored)) {
+    cycle_seconds_ = restored;
+    ESP_LOGI(TAG, "Restored cycle time: %u s", static_cast<unsigned>(cycle_seconds_));
+  } else {
+    cycle_save_pending_ = true;
+    this->persist_cycle_time_();
+  }
+  this->set_update_interval(cycle_seconds_ * 1000u);
+  cycle_number_->publish_state(static_cast<float>(cycle_seconds_));
+}
+
+void GasView::persist_cycle_time_() {
+  if (cycle_number_ == nullptr || !cycle_save_pending_)
+    return;
+  cycle_save_pending_ = !(cycle_preference_.save(&cycle_seconds_) && global_preferences->sync());
+  this->publish_save_status_();
+  if (cycle_save_pending_)
+    ESP_LOGW(TAG, "Cycle time active in RAM but flash save failed; will retry");
+}
+
+void GasView::control_cycle_time(float seconds) {
+  if (cycle_number_ == nullptr || !settings_ready_)
+    return;
+  uint32_t accepted = cycle_seconds_;
+  if (!normalize_cycle_seconds(seconds, accepted)) {
+    cycle_number_->publish_state(static_cast<float>(cycle_seconds_));
+    return;
+  }
+  if (accepted != cycle_seconds_) {
+    cycle_seconds_ = accepted;
+    this->set_update_interval(cycle_seconds_ * 1000u);
+    cycle_save_pending_ = true;
+    this->persist_cycle_time_();
+    this->schedule_cycle_();
+  }
+  cycle_number_->publish_state(static_cast<float>(cycle_seconds_));
+}
+
+void GasView::publish_save_status_() {
+  if (saved_sensor_ != nullptr)
+    saved_sensor_->publish_state(!save_pending_ && !cycle_save_pending_);
 }
 
 void GasView::restore_configuration_() {
@@ -63,8 +148,7 @@ void GasView::restore_configuration_() {
   if (loaded && restored.valid()) {
     config_ = restored;
     ESP_LOGI(TAG, "Restored ESP-owned cylinder configuration");
-    if (saved_sensor_ != nullptr)
-      saved_sensor_->publish_state(true);
+    this->publish_save_status_();
   } else {
     if (loaded)
       ESP_LOGW(TAG, "Saved cylinder configuration is invalid or exceeds new limits; using YAML initial values");
@@ -82,8 +166,7 @@ void GasView::persist_configuration_() {
   // Flush now so an ordinary immediate reboot preserves the change.
   const bool saved = preference_.save(&config_) && global_preferences->sync();
   save_pending_ = !saved;
-  if (saved_sensor_ != nullptr)
-    saved_sensor_->publish_state(saved);
+  this->publish_save_status_();
   if (!saved)
     ESP_LOGW(TAG, "Configuration is active in RAM but flash save failed; will retry");
 }
@@ -139,6 +222,9 @@ void GasView::start_attempt_() {
   if (!ready_)
     return;
   ++attempt_;
+  // Every wake (including the existing bounded failure retry) moves the
+  // next regular/manual cycle beyond the device's 30-second cooldown.
+  cycle_schedule_.record_wake(millis());
   phase_ = Phase::WAKING;
   uint8_t wake[] = {'A', 'T', '+', 'O', 'P', 'E', 'N'};
   const auto status = esp_ble_gattc_write_char(
@@ -187,6 +273,7 @@ void GasView::fail_attempt_(const char *reason) {
   phase_ = Phase::IDLE;
   this->status_set_warning();
   this->invalidate_();
+  this->schedule_cycle_();
 }
 
 void GasView::invalidate_() {
@@ -201,6 +288,7 @@ void GasView::invalidate_() {
 void GasView::reset_link_() {
   this->cancel_timeout("subscribe");
   this->cancel_timeout("first");
+  this->cancel_timeout("cycle");
   this->cancel_timeout("wake");
   this->cancel_timeout("response");
   this->cancel_timeout("retry");
@@ -318,6 +406,7 @@ void GasView::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gatt
       phase_ = Phase::IDLE;
       this->status_clear_warning();
       this->publish_(measurement);
+      this->schedule_cycle_();
       break;
     }
     default:

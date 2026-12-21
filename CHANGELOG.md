@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Optional persistent `cycle_time` Number entity (30–86,400 seconds) and `refresh` Button entity for Home Assistant, the native ESPHome API and web UI.
+- Shared cooldown and non-overlapping scheduling for all normal cycles, manual refreshes and BLE reconnects; existing bounded failure retries preserved.
+- Existing cylinder preference record unchanged; cycle time is saved independently.
+- Added C++ scheduling/validation tests and enabled the new entities in ESP32/ESP32-C3 CI fixtures.
+
 ## v0.2.0 — Persistent configuration and smart weight limits
 
 ### Added

@@ -1,5 +1,6 @@
 #include "gasview/protocol.h"
 #include "gasview/configuration.h"
+#include "gasview/cycle.h"
 #include <limits>
 #include <cassert>
 #include <cmath>
@@ -207,5 +208,52 @@ int main() {
   assert(apply_setting(settings, Setting::REGULATOR, 300));
   measured_gas = gas_remaining(13.647f, settings.tare_grams() / 1000.0f);
   assert(std::fabs(measured_gas - 4.247f) < 0.001f);
-  std::cout << "All GasView protocol tests passed\n";
+  // Cycle settings: validate persisted values and constrain every GUI/API input.
+  uint32_t seconds = 300;
+  assert(valid_cycle_seconds(30) && valid_cycle_seconds(86400));
+  assert(!valid_cycle_seconds(29) && !valid_cycle_seconds(86401));
+  assert(normalize_cycle_seconds(5, seconds) && seconds == 30);
+  assert(normalize_cycle_seconds(30.49f, seconds) && seconds == 30);
+  assert(normalize_cycle_seconds(30.5f, seconds) && seconds == 31);
+  assert(normalize_cycle_seconds(90000, seconds) && seconds == 86400);
+  assert(!normalize_cycle_seconds(std::numeric_limits<float>::quiet_NaN(), seconds));
+  assert(!normalize_cycle_seconds(std::numeric_limits<float>::infinity(), seconds));
+  assert(seconds == 86400);
+  assert(cycle_preference_key(0x020000000001ULL) != configuration_preference_key(0x020000000001ULL));
+  assert(cycle_preference_key(0x020000000001ULL) != cycle_preference_key(0x020000000002ULL));
+
+  CycleSchedule schedule;
+  // First connection, then regular cycle at the configured interval.
+  assert(schedule.delay_ms(1000, 300000) == 0);
+  schedule.record_wake(1000);
+  assert(schedule.delay_ms(2000, 300000) == 299000);
+  // Changed interval re-arms from the last wake without a premature cycle.
+  assert(schedule.delay_ms(11000, 30000) == 20000);
+  assert(schedule.delay_ms(11000, 60000) == 50000);
+  assert(schedule.delay_ms(11000, 1000) == 20000);
+  // Manual refresh requested during cooldown, including repeated presses.
+  schedule.request_refresh();
+  schedule.request_refresh();
+  assert(schedule.delay_ms(11000, 300000) == 20000);
+  assert(schedule.delay_ms(30999, 300000) == 1);
+  assert(schedule.delay_ms(31000, 300000) == 0);
+  schedule.record_wake(31000);
+  assert(schedule.delay_ms(32000, 300000) == 299000);
+  // Retry is part of the same cycle; next normal wake is measured from it.
+  schedule.record_wake(35500);
+  schedule.request_refresh();
+  assert(schedule.delay_ms(61000, 300000) == 4500);
+  assert(schedule.delay_ms(65500, 300000) == 0);
+  schedule.record_wake(65500);
+  // Indefinitely disabled automatic polling can still be manually refreshed.
+  assert(schedule.delay_ms(100000, UINT32_MAX) == UINT32_MAX);
+  schedule.request_refresh();
+  assert(schedule.delay_ms(100000, UINT32_MAX) == 0);
+  // Rollover-safe cooldown, including reconnect within the window.
+  schedule.record_wake(UINT32_MAX - 1000);
+  schedule.request_refresh();
+  assert(schedule.delay_ms(1000, 300000) == 27999);
+  assert(schedule.delay_ms(28999, 300000) == 0);
+
+  std::cout << "All GasView protocol and cycle tests passed\n";
 }
