@@ -59,13 +59,17 @@ void GasView::restore_configuration_() {
   preference_ = global_preferences->make_preference<EspConfiguration>(
       configuration_preference_key(this->parent()->get_address()), true);
   EspConfiguration restored{};
-  if (preference_.load(&restored) && restored.valid()) {
+  const bool loaded = preference_.load(&restored);
+  if (loaded && restored.valid()) {
     config_ = restored;
     ESP_LOGI(TAG, "Restored ESP-owned cylinder configuration");
     if (saved_sensor_ != nullptr)
       saved_sensor_->publish_state(true);
   } else {
-    ESP_LOGI(TAG, "No valid saved cylinder configuration; using YAML initial values");
+    if (loaded)
+      ESP_LOGW(TAG, "Saved cylinder configuration is invalid or exceeds new limits; using YAML initial values");
+    else
+      ESP_LOGI(TAG, "No saved cylinder configuration; using YAML initial values");
     save_pending_ = true;
     this->persist_configuration_();
   }
@@ -118,7 +122,8 @@ void GasView::publish_configuration_() {
   if (capacity_sensor_ != nullptr)
     capacity_sensor_->publish_state(capacity_);
   if (full_weight_sensor_ != nullptr)
-    full_weight_sensor_->publish_state(tare_ + capacity_);
+    full_weight_sensor_->publish_state(esp_master_ ? static_cast<float>(config_.full_grams()) / 1000.0f :
+                                                  tare_ + capacity_);
 }
 
 void GasView::publish_derived_() {

@@ -147,13 +147,54 @@ int main() {
   const EspConfiguration unchanged = settings;
   assert(!apply_setting(settings, Setting::CAPACITY, 0));
   assert(!apply_setting(settings, Setting::REGULATOR, -1));
-  assert(!apply_setting(settings, Setting::CYLINDER_TARE, 1001));
+  assert(!apply_setting(settings, Setting::CYLINDER_TARE, 100.001f));
+  assert(!apply_setting(settings, Setting::CAPACITY, 100.001f));
+  assert(!apply_setting(settings, Setting::REGULATOR, 2001));
   assert(!apply_setting(settings, Setting::CAPACITY, std::numeric_limits<float>::quiet_NaN()));
   assert(!apply_setting(settings, Setting::REGULATOR, std::numeric_limits<float>::infinity()));
   assert(settings == unchanged);
   assert(!EspConfiguration({0, 9100, 200, 8000}).valid());
   assert(!EspConfiguration({1, 9100, 200, 0}).valid());
-  assert(!EspConfiguration({1, 9100, 10001, 8000}).valid());
+  assert(!EspConfiguration({1, 9100, 2001, 8000}).valid());
+  assert(!EspConfiguration({1, 90000, 2000, 8001}).valid());
+  assert(!EspConfiguration({1, 100001, 0, 1}).valid());
+  assert(!EspConfiguration({1, 0, 0, 100001}).valid());
+  assert(EspConfiguration({1, 90000, 2000, 8000}).valid());
+
+  // The field edited by the user absorbs the excess; other fields never change.
+  EspConfiguration limited{1, 9100, 200, 8000};
+  assert(apply_setting(limited, Setting::CYLINDER_TARE, 100.0f));
+  assert(limited.cylinder_grams == 91800 && limited.regulator_grams == 200 &&
+         limited.capacity_grams == 8000 && limited.full_grams() == 100000);
+  limited = EspConfiguration{1, 9100, 200, 8000};
+  assert(apply_setting(limited, Setting::CAPACITY, 100.0f));
+  assert(limited.capacity_grams == 90700 && limited.cylinder_grams == 9100 &&
+         limited.regulator_grams == 200 && limited.full_grams() == 100000);
+  limited = EspConfiguration{1, 91000, 200, 8000};
+  assert(apply_setting(limited, Setting::REGULATOR, 2000));
+  assert(limited.regulator_grams == 1000 && limited.cylinder_grams == 91000 &&
+         limited.capacity_grams == 8000 && limited.full_grams() == 100000);
+  // No remaining regulator budget; an attempted edit republishes the same state.
+  limited = EspConfiguration{1, 92000, 0, 8000};
+  const EspConfiguration no_room = limited;
+  assert(apply_setting(limited, Setting::REGULATOR, 2000));
+  assert(limited == no_room);
+  // Free space and use it in another edit.
+  assert(apply_setting(limited, Setting::CYLINDER_TARE, 91.999f));
+  assert(limited.full_grams() == 99999);
+  assert(apply_setting(limited, Setting::REGULATOR, 2000));
+  assert(limited.regulator_grams == 1 && limited.full_grams() == 100000);
+  // One-gram minimum capacity and exact maximum are both supported.
+  limited = EspConfiguration{1, 99999, 0, 1};
+  assert(apply_setting(limited, Setting::CAPACITY, 100));
+  assert(limited.capacity_grams == 1 && limited.valid());
+  limited = EspConfiguration{1, 0, 0, 1};
+  assert(apply_setting(limited, Setting::CAPACITY, 100));
+  assert(limited.capacity_grams == 100000 && limited.valid());
+  // An old invalid record cannot be edited into a valid configuration by accident.
+  limited = EspConfiguration{1, 100000, 200, 8000};
+  assert(!apply_setting(limited, Setting::CYLINDER_TARE, 10.0f));
+  assert(!limited.valid());
   assert(configuration_preference_key(0x020000000001ULL) ==
          configuration_preference_key(0x020000000001ULL));
   assert(configuration_preference_key(0x020000000001ULL) !=

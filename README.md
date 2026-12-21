@@ -91,11 +91,11 @@ The optional RSSI sensor can be configured separately using ESPHome's built-in B
 | --- | --- | --- |
 | ble_client_id | Yes | ESPHome BLE client targeting the scale |
 | configuration_source | No | esp (recommended persistent settings) or local (legacy fixed YAML, default for compatibility) |
-| cylinder_tare_weight | ESP mode | Number entity; initial_value in kg, range 0–1000 kg, step 0.001 kg |
-| regulator_weight | ESP mode | Number entity; initial_value in g, range 0–10000 g, step 1 g |
-| gas_capacity_setting | ESP mode | Number entity; initial_value in kg, range 0.001–1000 kg, step 0.001 kg |
-| tare_weight | Local only | Required in legacy mode; combined tare in kg |
-| gas_capacity | Local only | Required in legacy mode; nominal gas mass in kg |
+| cylinder_tare_weight | ESP mode | Number entity; initial_value in kg, range 0–100 kg, step 0.001 kg |
+| regulator_weight | ESP mode | Number entity; initial_value in g, range 0–2000 g, step 1 g |
+| gas_capacity_setting | ESP mode | Number entity; initial_value in kg, range 0.001–100 kg, step 0.001 kg |
+| tare_weight | Local only | Required in legacy mode; combined tare in kg, 0–100 kg |
+| gas_capacity | Local only | Required in legacy mode; nominal gas mass in kg, 0.001–100 kg |
 | total_tare_weight | No | Read-only cylinder plus regulator mass in kg |
 | full_weight | No | Read-only total tare plus nominal capacity in kg |
 | nominal_capacity | No | Read-only nominal gas mass in kg |
@@ -112,6 +112,14 @@ The optional RSSI sensor can be configured separately using ESPHome's built-in B
 ### ESP32 as single source of truth
 
 The three Number entities are editable in Home Assistant and the ESPHome web interface (if enabled). Their initial values are used only when there is no valid saved configuration. One versioned preference record holds all three weights in whole grams and is keyed by the configured scale MAC address. A valid saved record overrides YAML defaults on restart and should survive normal OTA updates. Renaming entities does not change the key; changing the MAC or erasing ESP preferences selects a fresh configuration.
+
+### Full cylinder weight limit
+
+The configured full cylinder weight (cylinder tare + regulator weight + nominal gas capacity) must not exceed 100 kg. Cylinder tare and capacity inputs have a maximum of 100 kg; the regulator input has a maximum of 2000 g. Capacity retains a minimum of 0.001 kg.
+
+When a valid individual Number input would exceed the combined limit, only the edited field is reduced to the remaining weight budget. The other two values stay unchanged. The accepted (possibly reduced) value is published back to Home Assistant and the ESPHome web interface, and only the accepted configuration is persisted. All calculations for the limit use whole grams. For example, with 9.1 kg cylinder tare and 200 g regulator weight, entering 100 kg capacity results in 90.7 kg capacity.
+
+The YAML configuration must also obey the combined limit, in both ESP and legacy local modes. Invalid initial values are rejected during configuration validation because there is no last-edited field. Existing saved settings that violate the new limits are treated as invalid on boot and replaced by valid YAML initial values, with a warning in the logs. Valid saved settings are retained. The limit applies to configured full weight, not the raw measured gross-weight sensor.
 
 A changed setting is applied locally, saved using ESPHome preferences and flushed immediately; unchanged settings do not cause repeated flash writes. If saving fails, the new value remains active in RAM, the optional configuration_saved sensor is false and the component retries on a subsequent poll. An abrupt power loss during a failed save can lose the latest change. Persistence still requires a real reboot/OTA test.
 

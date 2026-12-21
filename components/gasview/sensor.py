@@ -59,6 +59,16 @@ def validate_source(value):
         raise cv.Invalid("Device readback was unsuccessful on hardware. Use configuration_source: esp and the three initial_value settings, or local with fixed tare_weight and gas_capacity.")
     return cv.one_of("esp", "local")(value)
 
+MAX_FULL_GRAMS = 100_000
+MAX_REGULATOR_GRAMS = 2_000
+
+def initial_configuration_grams(config):
+    return (
+        math.floor(config[CONF_CYLINDER_TARE_WEIGHT][CONF_INITIAL_VALUE] * 1000 + 0.5),
+        math.floor(config[CONF_REGULATOR_WEIGHT][CONF_INITIAL_VALUE] + 0.5),
+        math.floor(config[CONF_GAS_CAPACITY_SETTING][CONF_INITIAL_VALUE] * 1000 + 0.5),
+    )
+
 def validate_config(config):
     if config[CONF_UPDATE_INTERVAL].total_milliseconds < 30000:
         raise cv.Invalid("GasView requires an update_interval of at least 30s")
@@ -66,6 +76,8 @@ def validate_config(config):
     if config[CONF_CONFIGURATION_SOURCE] == "local":
         if CONF_TARE_WEIGHT not in config or CONF_GAS_CAPACITY not in config:
             raise cv.Invalid("Local mode requires tare_weight and gas_capacity")
+        if config[CONF_TARE_WEIGHT] + config[CONF_GAS_CAPACITY] > 100.0:
+            raise cv.Invalid("Full cylinder weight (tare_weight + gas_capacity) must not exceed 100 kg")
         if any(key in config for key in (*keys, CONF_CONFIGURATION_SAVED)):
             raise cv.Invalid("Number settings and configuration_saved require configuration_source: esp")
     else:
@@ -73,17 +85,19 @@ def validate_config(config):
             raise cv.Invalid("ESP mode requires cylinder_tare_weight, regulator_weight and gas_capacity_setting")
         if CONF_TARE_WEIGHT in config or CONF_GAS_CAPACITY in config:
             raise cv.Invalid("ESP mode uses the three Number initial_value settings, not local tare_weight/gas_capacity")
+        if sum(initial_configuration_grams(config)) > MAX_FULL_GRAMS:
+            raise cv.Invalid("Initial full cylinder weight (cylinder tare + regulator + gas capacity) must not exceed 100 kg")
     return config
 
 CONFIG_SCHEMA = cv.All(
     cv.Schema({
         cv.GenerateID(): cv.declare_id(GasView),
         cv.Optional(CONF_CONFIGURATION_SOURCE, default="local"): validate_source,
-        cv.Optional(CONF_TARE_WEIGHT): finite_range(0, 1000),
-        cv.Optional(CONF_GAS_CAPACITY): finite_range(0.001, 1000),
-        cv.Optional(CONF_CYLINDER_TARE_WEIGHT): setting_schema("kg", 0, 1000),
-        cv.Optional(CONF_REGULATOR_WEIGHT): setting_schema("g", 0, 10000),
-        cv.Optional(CONF_GAS_CAPACITY_SETTING): setting_schema("kg", 0.001, 1000),
+        cv.Optional(CONF_TARE_WEIGHT): finite_range(0, 100),
+        cv.Optional(CONF_GAS_CAPACITY): finite_range(0.001, 100),
+        cv.Optional(CONF_CYLINDER_TARE_WEIGHT): setting_schema("kg", 0, 100),
+        cv.Optional(CONF_REGULATOR_WEIGHT): setting_schema("g", 0, MAX_REGULATOR_GRAMS),
+        cv.Optional(CONF_GAS_CAPACITY_SETTING): setting_schema("kg", 0.001, 100),
         cv.Optional(CONF_TOTAL_TARE_WEIGHT): WEIGHT_SCHEMA,
         cv.Optional(CONF_FULL_WEIGHT): WEIGHT_SCHEMA,
         cv.Optional(CONF_NOMINAL_CAPACITY): WEIGHT_SCHEMA,
@@ -119,15 +133,11 @@ async def to_code(config):
     await cg.register_component(var, config)
     await ble_client.register_ble_node(var, config)
     if config[CONF_CONFIGURATION_SOURCE] == "esp":
-        cg.add(var.set_initial_configuration(
-            math.floor(config[CONF_CYLINDER_TARE_WEIGHT][CONF_INITIAL_VALUE] * 1000 + 0.5),
-            math.floor(config[CONF_REGULATOR_WEIGHT][CONF_INITIAL_VALUE] + 0.5),
-            math.floor(config[CONF_GAS_CAPACITY_SETTING][CONF_INITIAL_VALUE] * 1000 + 0.5),
-        ))
+        cg.add(var.set_initial_configuration(*initial_configuration_grams(config)))
         for field, key, setter, minimum, maximum, step in (
-            (0, CONF_CYLINDER_TARE_WEIGHT, var.set_cylinder_number, 0, 1000, 0.001),
-            (1, CONF_REGULATOR_WEIGHT, var.set_regulator_number, 0, 10000, 1),
-            (2, CONF_GAS_CAPACITY_SETTING, var.set_capacity_number, 0.001, 1000, 0.001),
+            (0, CONF_CYLINDER_TARE_WEIGHT, var.set_cylinder_number, 0, 100, 0.001),
+            (1, CONF_REGULATOR_WEIGHT, var.set_regulator_number, 0, MAX_REGULATOR_GRAMS, 1),
+            (2, CONF_GAS_CAPACITY_SETTING, var.set_capacity_number, 0.001, 100, 0.001),
         ):
             entity = await number.new_number(config[key], min_value=minimum, max_value=maximum, step=step)
             cg.add(entity.set_parent(var))
