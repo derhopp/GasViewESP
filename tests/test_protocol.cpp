@@ -1,6 +1,7 @@
 #include "gasview/protocol.h"
 #include "gasview/configuration.h"
 #include "gasview/cycle.h"
+#include "gasview/connection.h"
 #include <limits>
 #include <cassert>
 #include <cmath>
@@ -255,5 +256,32 @@ int main() {
   assert(schedule.delay_ms(1000, 300000) == 27999);
   assert(schedule.delay_ms(28999, 300000) == 0);
 
-  std::cout << "All GasView protocol and cycle tests passed\n";
+  assert(valid_connection_mode(0) && valid_connection_mode(1));
+  assert(!valid_connection_mode(2) && !valid_connection_mode(255));
+  assert(connection_preference_key(0x020000000001ULL) != configuration_preference_key(0x020000000001ULL));
+  assert(connection_preference_key(0x020000000001ULL) != cycle_preference_key(0x020000000001ULL));
+  assert(connection_preference_key(0x020000000001ULL) != connection_preference_key(0x020000000002ULL));
+  const auto demand = ConnectionMode::ON_DEMAND;
+  const auto persistent = ConnectionMode::PERSISTENT;
+  assert(link_action(demand, false, false, true) == LinkAction::CONNECT);
+  assert(link_action(demand, false, false, false) == LinkAction::WAIT);
+  assert(link_action(demand, false, true, true) == LinkAction::WAIT);
+  assert(link_action(demand, true, true, false) == LinkAction::WAIT);
+  assert(link_action(demand, true, false, false) == LinkAction::MEASURE);
+  assert(link_action(persistent, false, false, true) == LinkAction::WAIT);
+  assert(link_action(persistent, true, false, false) == LinkAction::MEASURE);
+  assert(!link_loss_is_active(false, false, false));
+  assert(link_loss_is_active(true, false, false));
+  assert(link_loss_is_active(false, true, false));
+  assert(link_loss_is_active(false, false, true));
+  CycleSchedule demand_schedule;
+  assert(demand_schedule.delay_ms(1000, 1800000) == 0);
+  demand_schedule.record_wake(1000);
+  assert(demand_schedule.delay_ms(2000, 1800000) == 1799000);
+  demand_schedule.request_refresh();
+  assert(demand_schedule.delay_ms(2000, 1800000) == 29000);
+  assert(demand_schedule.delay_ms(31000, 1800000) == 0);
+  demand_schedule.record_wake(61000);
+  assert(demand_schedule.delay_ms(61000, 1800000) == 1800000);
+  std::cout << "All GasView protocol, cycle and connection tests passed\n";
 }

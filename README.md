@@ -55,7 +55,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/derhopp/GasViewESP
-      ref: v0.2.0
+      ref: main
     components: [gasview]
 
 esp32_ble_tracker:
@@ -74,6 +74,9 @@ sensor:
       mode: box
     refresh:
       name: "Gas Scale Refresh"
+    connection_mode:
+      name: "Gas Scale Connection Mode"
+      initial_value: Persistent
 
     # Editable, persistent settings
     cylinder_tare_weight:
@@ -120,7 +123,7 @@ sensor:
 3. Add the node to Home Assistant through the native ESPHome integration.
 4. Adjust the three cylinder Number entities and the cycle-time Number as needed. The initial YAML values are used only when no valid stored settings exist. Press **Gas Scale Refresh** to request a measurement; the 30-second cooldown and in-flight request guard still apply.
 
-Use `ref: main` for development builds rather than the pinned release. See [configuration reference](docs/configuration.md) for all options, limits, legacy YAML and migration instructions.
+This example uses unreleased development code (`ref: main`). See the tagged README for released versions. Select **On-demand** to disconnect between measurements; battery savings are not yet measured. See [configuration reference](docs/configuration.md) for all options, limits, legacy YAML and migration instructions.
 
 ## Smart weight limits
 

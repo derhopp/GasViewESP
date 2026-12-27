@@ -22,7 +22,32 @@ All options below are nested under `sensor: - platform: gasview`. Use the [quick
 | `update_interval` | No | Default 5min; minimum 30s. Seeds the editable cycle time if enabled |
 | `cycle_time` | No | Persistent Number entity, seconds (30–86,400) |
 | `refresh` | No | Button entity to request a new BLE measurement |
+| `connection_mode` | No | Persistent Select: `Persistent` or `On-demand` |
 | `gross_weight` | Yes | Gross measured weight sensor, kg |
+
+### Connection mode
+
+```yaml
+    connection_mode:
+      name: "Gas Scale Connection Mode"
+      initial_value: Persistent
+```
+
+The optional Select is editable via Home Assistant, its API, ESPHome automations and the ESPHome web interface. **Persistent** (default) maintains the BLE connection; **On-demand** enables automatic connection only when a cycle or eligible manual refresh is due. After discovery, subscription and measurement, the component disconnects and disables auto-connect for its dedicated client. The last valid values remain available during planned disconnects; the connected sensor is normally off between cycles.
+
+Acquisition is limited to 30 seconds; a failed connection invalidates measurements, increments the failure counter and backs off before the next cycle. An unexpected disconnect during an active cycle counts as failure. The bounded measurement retry remains within a connected cycle. Switching modes does not interrupt an active measurement or bypass the 30-second wake cooldown. Manual refresh during acquisition coalesces with it. An idle link is parked on switching to On-demand; switching to Persistent restores automatic connection. The saved mode overrides initial_value after reboot.
+
+Use continuous BLE scanning and a dedicated BLE client for GasView. Do not share that client with components requiring an uninterrupted connection or independent connect/disconnect automations. Other clients and the Bluetooth proxy are not disabled.
+
+```yaml
+action: select.select_option
+target:
+  entity_id: select.gas_scale_connection_mode
+data:
+  option: On-demand
+```
+
+Actual battery savings and repeated connection behavior still require hardware testing.
 
 ### Measurement interval and refresh
 
@@ -41,7 +66,7 @@ Both options are available with either `configuration_source` mode. Add these bl
 
 - **Cycle time** is a standard ESPHome Number entity (seconds, minimum **30**, maximum 86,400 = 24h, step 1). It can be changed through the Home Assistant UI or API, ESPHome automations, or an enabled ESPHome web server. The first boot uses `update_interval`; valid stored values override it thereafter. With the Number enabled, YAML must specify whole seconds within this range. Without the Number, the fixed YAML interval continues to apply.
 - Changing the interval recalculates the next automatic deadline immediately from the last wake. It never interrupts an active cycle. Finite control inputs outside the range are clamped in firmware as well as being constrained by the frontend.
-- **Refresh** is a standard Button entity. It starts a fresh measurement immediately if connected, idle and at least 30 seconds have elapsed since the last wake. During the cooldown, one refresh is deferred until the earliest allowed time. Repeated presses coalesce; if a measurement/retry is already running, it serves the request. While disconnected, a request waits for the existing BLE client's reconnect.
+- **Refresh** is a standard Button entity. It starts a fresh measurement immediately if connected, idle and at least 30 seconds have elapsed since the last wake. During the cooldown, one refresh is deferred until the earliest allowed time. Repeated presses coalesce; if a measurement/retry is already running, it serves the request. While disconnected in Persistent mode, a request waits for reconnect; in On-demand mode it schedules a new acquisition when eligible.
 - A manual measurement restarts the automatic interval. Reconnects and scheduled/manual requests share the same cooldown. The existing bounded short retry on failure remains the exception; the next regular/manual cycle waits at least 30 seconds from the last retry wake. A real device reboot resets the volatile cooldown.
 - The 30-second minimum is based on the observed iGasView sleep/status transition and an intermittent failure during five-second polling; it is a conservative limit, not a manufacturer specification. A longer interval is preferable for battery life.
 
@@ -86,7 +111,7 @@ All three Number blocks are required in ESP mode. Each takes standard Number opt
 | `raw_status` | Sensor | Uninterpreted byte at offset 7 |
 | `failed_requests` | Sensor | Failed measurement attempts since ESP restart |
 | `connected` | Binary sensor | GATT notification subscription readiness |
-| `configuration_saved` | Binary sensor | ESP mode only; cylinder settings and enabled cycle-time setting saved and flash sync succeeded |
+| `configuration_saved` | Binary sensor | ESP mode only; cylinder settings and enabled cycle-time/connection-mode settings saved and flash sync succeeded |
 
 Optional RSSI can use ESPHome's standard BLE client sensor. Append to the existing sensor list:
 
@@ -118,7 +143,7 @@ The 1 g minimum capacity avoids division by zero. The limit applies to the **con
 
 ## Persistence and availability
 
-The three cylinder settings share a versioned ESPHome preference record keyed by the configured scale MAC address. Cycle time uses a separate MAC-keyed record so earlier cylinder settings are retained on update and can still be restored by older firmware.
+The three cylinder settings share a versioned ESPHome preference record keyed by the configured scale MAC address. Cycle time and connection mode use separate MAC-keyed records so earlier cylinder settings are retained on update and can still be restored by older firmware.
 
 - First boot or no valid record: use YAML initial values.
 - Later boot: valid stored settings override YAML.
@@ -129,7 +154,7 @@ The three cylinder settings share a versioned ESPHome preference record keyed by
 
 On a changed setting, the component saves and flushes preferences immediately. Unchanged settings do not trigger repeated writes. On save failure, the active RAM values remain in use, `configuration_saved` is false and saving is retried every 30 seconds, even while disconnected. Abrupt power loss may lose unsaved changes.
 
-Changing settings recalculates net gas/fill immediately from the last valid gross measurement, without extra BLE traffic. During disconnect or failed measurement cycles, derived measurement values are unknown, but settings remain editable offline.
+Changing settings recalculates net gas/fill immediately from the last valid gross measurement, without extra BLE traffic. During a planned on-demand disconnect the last valid measurement remains available. Unexpected link loss and failed cycles invalidate measurements; settings remain editable offline.
 
 ## Migration
 

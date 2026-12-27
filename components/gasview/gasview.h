@@ -9,6 +9,8 @@
 #include "esphome/components/sensor/sensor.h"
 #include "configuration.h"
 #include "cycle.h"
+#include "connection.h"
+#include "esphome/components/select/select.h"
 #include "protocol.h"
 
 #ifdef USE_ESP32
@@ -37,6 +39,9 @@ class GasView : public PollingComponent, public ble_client::BLEClientNode {
   void set_refresh_button(button::Button *b) { refresh_button_ = b; }
   void control_cycle_time(float seconds);
   void request_refresh();
+  void set_connection_select(select::Select *s) { connection_select_ = s; }
+  void set_initial_connection_mode(uint8_t mode) { connection_mode_ = static_cast<ConnectionMode>(mode); }
+  void control_connection_mode(size_t index);
 
   void set_total_tare_weight_sensor(sensor::Sensor *s) { total_tare_sensor_ = s; }
   void set_full_weight_sensor(sensor::Sensor *s) { full_weight_sensor_ = s; }
@@ -57,6 +62,13 @@ class GasView : public PollingComponent, public ble_client::BLEClientNode {
   void restore_cycle_time_();
   void persist_cycle_time_();
   void publish_save_status_();
+  void restore_connection_mode_();
+  void persist_connection_mode_();
+  void begin_acquisition_();
+  void fail_acquisition_(const char *reason);
+  void finish_cycle_();
+  void park_link_();
+  bool on_demand_() const { return connection_mode_ == ConnectionMode::ON_DEMAND; }
   void schedule_cycle_();
   void run_cycle_();
   void persist_configuration_();
@@ -66,7 +78,7 @@ class GasView : public PollingComponent, public ble_client::BLEClientNode {
   void send_request_();
   void fail_attempt_(const char *reason);
   void fail_subscription_(const char *reason);
-  void reset_link_();
+  void reset_link_(bool intentional = false);
   void invalidate_();
   void publish_(const Measurement &measurement);
 
@@ -76,6 +88,11 @@ class GasView : public PollingComponent, public ble_client::BLEClientNode {
   EspConfiguration config_{};
   ESPPreferenceObject preference_;
   ESPPreferenceObject cycle_preference_;
+  ESPPreferenceObject connection_preference_;
+  ConnectionMode connection_mode_{ConnectionMode::PERSISTENT};
+  select::Select *connection_select_{nullptr};
+  bool connection_save_pending_{false};
+  bool acquiring_{false};
   CycleSchedule cycle_schedule_;
   uint32_t cycle_seconds_{0};
   bool cycle_save_pending_{false};
@@ -131,6 +148,18 @@ class GasViewCycleNumber : public number::Number {
   void control(float value) override {
     if (parent_ != nullptr)
       parent_->control_cycle_time(value);
+  }
+  GasView *parent_{nullptr};
+};
+
+class GasViewConnectionSelect : public select::Select {
+ public:
+  void set_parent(GasView *parent) { parent_ = parent; }
+
+ protected:
+  void control(size_t index) override {
+    if (parent_ != nullptr)
+      parent_->control_connection_mode(index);
   }
   GasView *parent_{nullptr};
 };

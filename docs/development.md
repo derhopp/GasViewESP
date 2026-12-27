@@ -54,6 +54,8 @@ Still to verify on physical hardware:
 - [ ] Confirm settings survive restart and normal OTA.
 - [ ] Confirm settings remain editable while BLE is offline.
 - [ ] Verify disconnect/reconnect and stale-state behavior.
+- [ ] Switch connection modes during idle, discovery and measurement; verify refresh while parked, mode restoration, timeout/backoff, and retained values during planned disconnects.
+- [ ] Compare battery drain in both modes at the same cycle interval.
 - [ ] Change cycle time via GUI/API and verify persistence, deadline adjustment and the 30-second lower limit.
 - [ ] Press refresh both outside and inside the cooldown; repeat during an active request and while disconnected. Verify one new cycle only when eligible.
 - [ ] Run a multi-hour/24-hour polling test and evaluate battery consumption.

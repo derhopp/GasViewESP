@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Optional persistent `connection_mode` Select: `Persistent` or `On-demand`. On-demand connects for scheduled/manual measurements and disconnects afterward, retaining valid sensor values during planned disconnects. Bounded acquisition timeout, failure backoff and shared wake cooldown; connection-policy tests and both CI fixtures updated. Hardware validation pending.
+
 - Optional persistent `cycle_time` Number entity (30–86,400 seconds) and `refresh` Button entity for Home Assistant, the native ESPHome API and web UI.
 - Shared cooldown and non-overlapping scheduling for all normal cycles, manual refreshes and BLE reconnects; existing bounded failure retries preserved.
 - Existing cylinder preference record unchanged; cycle time is saved independently.

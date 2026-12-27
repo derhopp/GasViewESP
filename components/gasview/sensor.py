@@ -3,16 +3,17 @@ import math
 
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.components import binary_sensor, ble_client, button, number, sensor
+from esphome.components import binary_sensor, ble_client, button, number, select, sensor
 from esphome.const import CONF_ID, CONF_INITIAL_VALUE, CONF_UPDATE_INTERVAL
 
 DEPENDENCIES = ["ble_client"]
-AUTO_LOAD = ["binary_sensor", "button", "number"]
+AUTO_LOAD = ["binary_sensor", "button", "number", "select"]
 gasview_ns = cg.esphome_ns.namespace("gasview")
 GasView = gasview_ns.class_("GasView", cg.PollingComponent, ble_client.BLEClientNode)
 GasViewNumber = gasview_ns.class_("GasViewNumber", number.Number)
 GasViewCycleNumber = gasview_ns.class_("GasViewCycleNumber", number.Number)
 GasViewRefreshButton = gasview_ns.class_("GasViewRefreshButton", button.Button)
+GasViewConnectionSelect = gasview_ns.class_("GasViewConnectionSelect", select.Select)
 
 CONF_TARE_WEIGHT = "tare_weight"
 CONF_GAS_CAPACITY = "gas_capacity"
@@ -33,6 +34,8 @@ CONF_GAS_CAPACITY_SETTING = "gas_capacity_setting"
 CONF_CONFIGURATION_SAVED = "configuration_saved"
 CONF_CYCLE_TIME = "cycle_time"
 CONF_REFRESH = "refresh"
+CONF_CONNECTION_MODE = "connection_mode"
+CONNECTION_MODES = ["Persistent", "On-demand"]
 MIN_CYCLE_SECONDS = 30
 MAX_CYCLE_SECONDS = 86400
 
@@ -116,6 +119,12 @@ CONFIG_SCHEMA = cv.All(
             GasViewCycleNumber, unit_of_measurement="s", entity_category="config",
             icon="mdi:timer-outline",
         ),
+        cv.Optional(CONF_CONNECTION_MODE): select.select_schema(
+            GasViewConnectionSelect, entity_category="config",
+            icon="mdi:bluetooth-settings",
+        ).extend({
+            cv.Optional(CONF_INITIAL_VALUE, default="Persistent"): cv.one_of(*CONNECTION_MODES),
+        }),
         cv.Optional(CONF_REFRESH): button.button_schema(
             GasViewRefreshButton, icon="mdi:refresh",
         ),
@@ -171,6 +180,12 @@ async def to_code(config):
         )
         cg.add(entity.set_parent(var))
         cg.add(var.set_cycle_number(entity))
+    if CONF_CONNECTION_MODE in config:
+        mode = config[CONF_CONNECTION_MODE]
+        entity = await select.new_select(mode, options=CONNECTION_MODES)
+        cg.add(entity.set_parent(var))
+        cg.add(var.set_connection_select(entity))
+        cg.add(var.set_initial_connection_mode(CONNECTION_MODES.index(mode[CONF_INITIAL_VALUE])))
     if CONF_REFRESH in config:
         entity = await button.new_button(config[CONF_REFRESH])
         cg.add(entity.set_parent(var))

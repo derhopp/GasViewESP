@@ -13,6 +13,8 @@ static constexpr uint32_t WAKE_DELAY_MS = 500;
 static constexpr uint32_t RESPONSE_TIMEOUT_MS = 2000;
 static constexpr uint32_t RETRY_DELAY_MS = 2000;
 static constexpr uint32_t SUBSCRIBE_TIMEOUT_MS = 10000;
+static constexpr uint32_t ACQUISITION_TIMEOUT_MS = 30000;
+static constexpr uint32_t LINK_SETTLE_MS = 1000;
 static constexpr uint8_t MAX_ATTEMPTS = 2;
 
 void GasView::setup() {
@@ -28,6 +30,10 @@ void GasView::setup() {
     this->restore_configuration_();
   if (cycle_number_ != nullptr)
     this->restore_cycle_time_();
+  if (connection_select_ != nullptr) {
+    this->restore_connection_mode_();
+    this->parent()->set_auto_connect(!this->on_demand_());
+  }
   settings_ready_ = true;
   this->publish_configuration_();
   this->publish_save_status_();
@@ -35,7 +41,10 @@ void GasView::setup() {
   this->set_interval("save", MIN_CYCLE_MS, [this]() {
     this->persist_configuration_();
     this->persist_cycle_time_();
+    this->persist_connection_mode_();
   });
+  if (this->on_demand_())
+    this->request_refresh();
 }
 
 void GasView::dump_config() {
@@ -50,6 +59,7 @@ void GasView::dump_config() {
   LOG_SENSOR("  ", "Nominal capacity", capacity_sensor_);
   LOG_NUMBER("  ", "Cycle time", cycle_number_);
   LOG_BUTTON("  ", "Refresh", refresh_button_);
+  LOG_SELECT("  ", "Connection mode", connection_select_);
   LOG_UPDATE_INTERVAL(this);
   LOG_SENSOR("  ", "Gross weight", gross_);
   LOG_SENSOR("  ", "Gas weight", gas_);
@@ -64,7 +74,7 @@ void GasView::update() { this->request_refresh(); }
 void GasView::request_refresh() {
   // The in-flight measurement already satisfies a manual request. Do not
   // queue extra BLE traffic if a wake, response or retry is in progress.
-  if (phase_ != Phase::IDLE)
+  if (phase_ != Phase::IDLE || acquiring_)
     return;
   cycle_schedule_.request_refresh();
   this->schedule_cycle_();
@@ -72,7 +82,7 @@ void GasView::request_refresh() {
 
 void GasView::schedule_cycle_() {
   this->cancel_timeout("cycle");
-  if (!ready_ || phase_ != Phase::IDLE)
+  if (phase_ != Phase::IDLE || acquiring_ || (!ready_ && !this->on_demand_()))
     return;
   const uint32_t delay = cycle_schedule_.delay_ms(millis(), this->get_update_interval());
   if (delay != UINT32_MAX)
@@ -80,7 +90,7 @@ void GasView::schedule_cycle_() {
 }
 
 void GasView::run_cycle_() {
-  if (!ready_ || phase_ != Phase::IDLE)
+  if (phase_ != Phase::IDLE || acquiring_ || (!ready_ && !this->on_demand_()))
     return;
   // Recheck the deadline when the timeout fires, even if a setting or
   // connection changed after it was scheduled.
@@ -88,8 +98,119 @@ void GasView::run_cycle_() {
     this->schedule_cycle_();
     return;
   }
-  attempt_ = 0;
-  this->start_attempt_();
+  using esp32_ble_tracker::ClientState;
+  const auto state = this->parent()->state();
+  const auto action = link_action(connection_mode_, ready_, false,
+                                  state == ClientState::IDLE || state == ClientState::INIT);
+  if (action == LinkAction::CONNECT) {
+    this->begin_acquisition_();
+  } else if (action == LinkAction::MEASURE) {
+    attempt_ = 0;
+    this->start_attempt_();
+  } else if (this->on_demand_()) {
+    // Let ESPHome finish asynchronous link teardown before reconnecting.
+    this->set_timeout("cycle", LINK_SETTLE_MS, [this]() { this->run_cycle_(); });
+  }
+}
+
+void GasView::restore_connection_mode_() {
+  connection_preference_ = global_preferences->make_preference<uint8_t>(
+      connection_preference_key(this->parent()->get_address()), true);
+  uint8_t stored = 0;
+  if (connection_preference_.load(&stored) && valid_connection_mode(stored)) {
+    connection_mode_ = static_cast<ConnectionMode>(stored);
+  } else {
+    connection_save_pending_ = true;
+    this->persist_connection_mode_();
+  }
+  connection_select_->publish_state(static_cast<size_t>(connection_mode_));
+}
+
+void GasView::persist_connection_mode_() {
+  if (connection_select_ == nullptr || !connection_save_pending_)
+    return;
+  const uint8_t value = static_cast<uint8_t>(connection_mode_);
+  connection_save_pending_ = !(connection_preference_.save(&value) && global_preferences->sync());
+  this->publish_save_status_();
+  if (connection_save_pending_)
+    ESP_LOGW(TAG, "Connection mode active in RAM but flash save failed; will retry");
+}
+
+void GasView::control_connection_mode(size_t index) {
+  if (connection_select_ == nullptr || !settings_ready_ || index > 1)
+    return;
+  const auto next = static_cast<ConnectionMode>(index);
+  if (next != connection_mode_) {
+    connection_mode_ = next;
+    connection_save_pending_ = true;
+    this->persist_connection_mode_();
+    if (this->on_demand_()) {
+      // Finish an active cycle; adopt an ongoing persistent acquisition.
+      using esp32_ble_tracker::ClientState;
+      const auto state = this->parent()->state();
+      if (!ready_ && !acquiring_ &&
+          (state == ClientState::DISCOVERED || state == ClientState::CONNECTING ||
+           state == ClientState::CONNECTED || state == ClientState::ESTABLISHED)) {
+        this->begin_acquisition_();
+      } else if (phase_ == Phase::IDLE && !acquiring_) {
+        this->park_link_();
+      }
+      this->schedule_cycle_();
+    } else {
+      this->parent()->set_enabled(true);
+      this->parent()->set_auto_connect(true);
+      this->schedule_cycle_();
+    }
+  }
+  connection_select_->publish_state(static_cast<size_t>(connection_mode_));
+}
+
+void GasView::begin_acquisition_() {
+  acquiring_ = true;
+  ESP_LOGD(TAG, "On-demand: acquiring BLE connection");
+  this->set_timeout("acquire", ACQUISITION_TIMEOUT_MS, [this]() {
+    if (acquiring_)
+      this->fail_acquisition_("BLE connection/discovery timed out");
+  });
+  this->parent()->set_enabled(true);
+  this->parent()->set_auto_connect(true);
+}
+
+void GasView::fail_acquisition_(const char *reason) {
+  ESP_LOGW(TAG, "%s", reason);
+  ++failures_;
+  if (failed_ != nullptr)
+    failed_->publish_state(static_cast<float>(failures_));
+  this->invalidate_();
+  this->status_set_warning();
+  // Back off even when no wake was sent: prevent a tight connect loop.
+  cycle_schedule_.record_wake(millis());
+  if (this->on_demand_()) {
+    this->park_link_();
+    this->schedule_cycle_();
+  } else {
+    this->reset_link_();
+    this->parent()->disconnect();
+  }
+}
+
+void GasView::park_link_() {
+  // Clear local state before closing; later close events are ignored.
+  // Keep the scanner and other BLE clients running.
+  this->parent()->set_auto_connect(false);
+  this->reset_link_(true);
+  using esp32_ble_tracker::ClientState;
+  const auto state = this->parent()->state();
+  if (state == ClientState::CONNECTING || state == ClientState::CONNECTED ||
+      state == ClientState::ESTABLISHED)
+    this->parent()->disconnect();
+  ESP_LOGD(TAG, "On-demand: BLE auto-connect disabled between measurements");
+}
+
+void GasView::finish_cycle_() {
+  if (this->on_demand_())
+    this->park_link_();
+  this->schedule_cycle_();
 }
 
 void GasView::restore_cycle_time_() {
@@ -137,7 +258,7 @@ void GasView::control_cycle_time(float seconds) {
 
 void GasView::publish_save_status_() {
   if (saved_sensor_ != nullptr)
-    saved_sensor_->publish_state(!save_pending_ && !cycle_save_pending_);
+    saved_sensor_->publish_state(!save_pending_ && !cycle_save_pending_ && !connection_save_pending_);
 }
 
 void GasView::restore_configuration_() {
@@ -273,7 +394,7 @@ void GasView::fail_attempt_(const char *reason) {
   phase_ = Phase::IDLE;
   this->status_set_warning();
   this->invalidate_();
-  this->schedule_cycle_();
+  this->finish_cycle_();
 }
 
 void GasView::invalidate_() {
@@ -285,26 +406,32 @@ void GasView::invalidate_() {
   }
 }
 
-void GasView::reset_link_() {
+void GasView::reset_link_(bool intentional) {
+  this->cancel_timeout("acquire");
   this->cancel_timeout("subscribe");
   this->cancel_timeout("first");
   this->cancel_timeout("cycle");
   this->cancel_timeout("wake");
   this->cancel_timeout("response");
   this->cancel_timeout("retry");
-  const bool was_ready = ready_;
   ready_ = false;
+  acquiring_ = false;
   phase_ = Phase::IDLE;
   handle_ = 0;
   cccd_handle_ = 0;
   if (connected_ != nullptr)
     connected_->publish_state(false);
-  if (was_ready)
+  if (!intentional) {
     this->invalidate_();
-  this->status_set_warning();
+    this->status_set_warning();
+  }
 }
 
 void GasView::fail_subscription_(const char *reason) {
+  if (acquiring_ || this->on_demand_()) {
+    this->fail_acquisition_(reason);
+    return;
+  }
   ESP_LOGW(TAG, "%s; reconnecting", reason);
   this->reset_link_();
   this->parent()->disconnect();
@@ -334,14 +461,30 @@ void GasView::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gatt
                                   esp_ble_gattc_cb_param_t *param) {
   switch (event) {
     case ESP_GATTC_OPEN_EVT:
-      if (param->open.status != ESP_GATT_OK)
-        this->reset_link_();
+      if (param->open.status != ESP_GATT_OK && param->open.status != ESP_GATT_ALREADY_OPEN) {
+        if (acquiring_)
+          this->fail_acquisition_("BLE connection open failed");
+        else if (!this->on_demand_())
+          this->reset_link_();
+      } else if (this->on_demand_() && !acquiring_ && !ready_) {
+        this->parent()->disconnect();
+      }
       break;
     case ESP_GATTC_DISCONNECT_EVT:
     case ESP_GATTC_CLOSE_EVT:
-      this->reset_link_();
+      if (link_loss_is_active(ready_, acquiring_, handle_ != 0)) {
+        if (acquiring_ || this->on_demand_())
+          this->fail_acquisition_("BLE link lost during acquisition/measurement");
+        else
+          this->reset_link_();
+      }
+      // Ignore planned close and duplicate events after local state reset.
       break;
     case ESP_GATTC_SEARCH_CMPL_EVT: {
+      if (this->on_demand_() && !acquiring_) {
+        this->parent()->disconnect();
+        break;
+      }
       if (param->search_cmpl.status != ESP_GATT_OK) {
         this->fail_subscription_("GATT discovery failed");
         break;
@@ -381,6 +524,8 @@ void GasView::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gatt
         break;
       }
       this->cancel_timeout("subscribe");
+      this->cancel_timeout("acquire");
+      acquiring_ = false;
       this->node_state = esp32_ble_tracker::ClientState::ESTABLISHED;
       ready_ = true;
       if (connected_ != nullptr)
@@ -406,7 +551,7 @@ void GasView::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gatt
       phase_ = Phase::IDLE;
       this->status_clear_warning();
       this->publish_(measurement);
-      this->schedule_cycle_();
+      this->finish_cycle_();
       break;
     }
     default:

@@ -22,6 +22,9 @@ sensor:
       mode: box
     refresh:
       name: Gas Scale Refresh
+    connection_mode:
+      name: Gas Scale Connection Mode
+      initial_value: Persistent
     tare_weight: 9.3
     gas_capacity: 8.0
     update_interval: 60s

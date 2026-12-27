@@ -22,6 +22,9 @@ sensor:
       mode: box
     refresh:
       name: Gas Scale Refresh
+    connection_mode:
+      name: Gas Scale Connection Mode
+      initial_value: On-demand
     configuration_source: esp
     cylinder_tare_weight:
       name: Cylinder tare weight

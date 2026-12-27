@@ -15,9 +15,9 @@
 
 ## Measurement cycle
 
-The ESPHome BLE client maintains the connection and handles reconnection. After subscription and on each periodic poll, GasViewESP sends `AT+OPEN` without response, waits 500 ms, then sends `AA 00 03 03` with response. A checksum-valid notification must arrive within two seconds. One retry follows after a two-second delay if needed.
+Persistent mode maintains the BLE connection. On-demand connects only for measurements, with a 30-second acquisition timeout, and disconnects afterward. After subscription and on each periodic poll, GasViewESP sends `AT+OPEN` without response, waits 500 ms, then sends `AA 00 03 03` with response. A checksum-valid notification must arrive within two seconds. One retry follows after a two-second delay if needed.
 
-If both attempts fail, measurement sensors become unknown; disconnects also invalidate them. A connected status alone does not guarantee current measurements. The next regular poll tries again.
+If both attempts fail, measurement sensors become unknown; unexpected disconnects also invalidate them; intentional on-demand disconnects retain the last valid sample. A connected status alone does not guarantee current measurements. The next regular poll tries again.
 
 ## Bluetooth proxy and vendor app
 
